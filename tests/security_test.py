@@ -195,7 +195,8 @@ def register(username, auth_key=None, display=None):
     registrations += 1
     auth_key = auth_key or secrets.token_hex(32)
     bundle = {"v": 1, "rsa": {}, "rabin": {}, "paillier": {"n": format(N_, "x")}, "dh": {}, "ecdh": {}, "eceg": {}}
-    s, _, r = post("/api/register", {"username": username, "display_name": display or username.title(), "salt": secrets.token_hex(16),
+    s, _, r = post("/api/register", {"username": username, "display_name": display or username.title(), "age": 21,
+                                     "email": f"{username}@example.org", "salt": secrets.token_hex(16),
                                      "iterations": 300000, "auth_key": auth_key, "bundle": bundle, "fingerprint": "fp-" + username,
                                      "vault": VAULT})
     return s, r, auth_key
@@ -773,7 +774,8 @@ def behind_proxy(t):
 
         def signup(visitor):
             return call(port, "POST", "/api/register", via_render(visitor, sent=rand_ip()),
-                        {"username": "p" + secrets.token_hex(4), "salt": "aa" * 16, "iterations": 300000,
+                        {"username": "p" + secrets.token_hex(4), "display_name": "Proxy Visitor", "age": 21,
+                         "email": secrets.token_hex(6) + "@example.org", "salt": "aa" * 16, "iterations": 300000,
                          "auth_key": secrets.token_hex(32), "bundle": bundle, "fingerprint": "fp", "vault": VAULT})
 
         for n in range(1, limit + 3):
@@ -817,7 +819,137 @@ def stop(proc):
         proc.kill()
 
 
-SECTIONS = [wifi_attacker, malicious_website, account_theft, nosy_member, denial_of_service, password_guessing, behind_proxy]
+def signup_details(t):
+    """Sign-up asks for a name, an age and a Gmail address or phone number, so that one person cannot open
+    several accounts. Runs on its own server, started on a database from before these details existed."""
+    heading("8. Duplicate accounts and the details asked at sign-up")
+    port, db = PORT + 5, os.path.join(TMP, "signup.db")
+    bundle = {"v": 1, "rsa": {}, "rabin": {}, "paillier": {"n": format(N_, "x")}, "dh": {}, "ecdh": {}, "eceg": {}}
+
+    legacy_key, legacy_salt = secrets.token_hex(32), secrets.token_hex(16)
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE users (username TEXT PRIMARY KEY, display_name TEXT NOT NULL, about TEXT NOT NULL DEFAULT '', "
+                "salt TEXT NOT NULL, iterations INTEGER NOT NULL, auth_hash TEXT NOT NULL, auth_salt TEXT NOT NULL, "
+                "bundle TEXT NOT NULL, fingerprint TEXT NOT NULL, vault TEXT NOT NULL, created REAL NOT NULL, last_seen REAL)")
+    con.execute("INSERT INTO users VALUES ('oldtimer', 'Old Timer', '', ?, 300000, ?, ?, ?, 'fp-old', ?, 0, NULL)",
+                ("aa" * 16, S.Hub.hash_auth(legacy_key, legacy_salt), legacy_salt, json.dumps(bundle), json.dumps(VAULT)))
+    con.commit()
+    con.close()
+
+    log_path = os.path.join(TMP, "signup.log")
+    with open(log_path, "wb") as log:
+        proc = subprocess.Popen([sys.executable, "-u", SERVER, "--host", "127.0.0.1", "--port", str(port), "--db", db,
+                                 "--request-timeout", str(TIMEOUT)], stdout=log, stderr=subprocess.STDOUT)
+
+    def call(method, path, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            conn.request(method, path, body=json.dumps(body).encode() if body is not None else None,
+                         headers={"Content-Type": "application/json"})
+            r = conn.getresponse()
+            out = r.read()
+            try:
+                out = json.loads(out)
+            except ValueError:
+                pass
+            return r.status, out
+        finally:
+            conn.close()
+
+    def signup(username, **fields):
+        body = {"username": username, "display_name": username.title(), "age": 21, "salt": "aa" * 16, "iterations": 300000,
+                "auth_key": secrets.token_hex(32), "bundle": bundle, "fingerprint": "fp-" + username, "vault": VAULT, **fields}
+        return call("POST", "/api/register", body)
+
+    def first_event(path, name):
+        """The first event of that name on a live stream (the bootstrap or Eve's snapshot)."""
+        sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        try:
+            sock.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
+            buf, event, deadline = b"", None, time.time() + 5
+            while time.time() < deadline:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    line = line.decode("utf-8", "replace").rstrip("\r")
+                    if line.startswith("event: "):
+                        event = line[7:]
+                    elif line.startswith("data: ") and event == name:
+                        return json.loads(line[6:])
+        finally:
+            sock.close()
+        return None
+
+    try:
+        for _ in range(100):
+            try:
+                if call("GET", "/api/health")[0] == 200:
+                    break
+            except OSError:
+                time.sleep(0.1)
+        s, _ = call("POST", "/api/login", {"username": "oldtimer", "auth_key": legacy_key})
+        check("a database from before this change opens, and its accounts still sign in", s == 200, s)
+
+        s, r = signup("jane", display_name="Jane Doe", email="Jane.Doe@gmail.com", phone="+91 98765 43210")
+        check("signs up with name, age, Gmail and contact number", s == 200, (s, r))
+        mine = r.get("user", {}).get("private") if isinstance(r, dict) else None
+        check("... and gives only the new user their age and masked details back",
+              mine == {"age": 21, "contact": {"email": "j•••e@gmail.com", "phone": "+91 ••••••3210"}}, mine)
+
+        for label, fields in [("the same Gmail with dots, capitals and a +tag", {"email": "JANEDOE+second@gmail.com"}),
+                              ("the same Gmail at googlemail.com", {"email": "j.a.n.e.d.o.e@googlemail.com"}),
+                              ("the same number without +91", {"phone": "98765-43210"}),
+                              ("the same number with a leading 0", {"phone": "098765 43210"})]:
+            s, r = signup("dup" + secrets.token_hex(3), **fields)
+            check(f"refuses a second account with {label}", s == 409, (s, r))
+
+        for label, fields in [("neither a Gmail address nor a number", {}),
+                              ("an age under 13", {"email": "kid@gmail.com", "age": 12}),
+                              ("no age", {"email": "noage@gmail.com", "age": None}),
+                              ("a blank name", {"email": "noname@gmail.com", "display_name": "   "}),
+                              ("a malformed email address", {"email": "jane@"}),
+                              ("an Indian number that cannot exist", {"phone": "+91 12345 67890"})]:
+            s, r = signup("bad" + secrets.token_hex(3), **fields)
+            check(f"refuses a sign-up with {label}", s == 400, (s, r))
+
+        s, r = signup("arjun", phone="+91 91234 56789")
+        check("a contact number alone is enough", s == 200, (s, r))
+        arjun = r.get("token") if isinstance(r, dict) else None
+        s, r = signup("meera", email="meera@iitk.ac.in")
+        check("an email address alone is enough, Gmail or not", s == 200, (s, r))
+
+        boot = first_event(f"/api/stream?token={arjun}", "bootstrap") or {}
+        users = json.dumps(boot.get("users", []), ensure_ascii=False)
+        jane = next((u for u in boot.get("users", []) if u["username"] == "jane"), None)
+        check("other users see Jane's name, but not her age or contact details",
+              jane is not None and jane["display_name"] == "Jane Doe" and '"private"' not in users and '"age"' not in users
+              and "•" not in users and "3210" not in users, users[:200])
+
+        con = sqlite3.connect(db)
+        indexes = [v for row in con.execute("SELECT email_index, phone_index FROM users") for v in row if v]
+        con.close()
+        snap = json.dumps(first_event("/api/eve/stream", "snapshot") or {}, ensure_ascii=False)
+        check("Eve's console shows no ages, masked details or contact hashes",
+              '"age"' not in snap and "•" not in snap and not any(i in snap for i in indexes) and '"users"' in snap, snap[:200])
+
+        raw = b"".join(open(f, "rb").read() for f in (db, db + "-wal") if os.path.exists(f))
+        leaked = [v for v in ("janedoe", "Jane.Doe", "9876543210", "98765 43210", "9123456789", "meera@iitk") if v.encode() in raw]
+        check("a copied database holds no email address or phone number, only keyed hashes and masked hints", not leaked, leaked)
+        key_file = os.path.join(TMP, "contact.key")
+        check("the key for those hashes is kept outside the database",
+              os.path.exists(key_file) and open(key_file, "rb").read() not in raw)
+    finally:
+        stop(proc)
+    text = open(log_path, encoding="utf-8", errors="replace").read()
+    check("this server never printed a Python traceback either", "Traceback" not in text,
+          next((ln for ln in text.splitlines() if "Error" in ln), ""))
+
+
+SECTIONS = [wifi_attacker, malicious_website, account_theft, nosy_member, denial_of_service, password_guessing, behind_proxy,
+            signup_details]
 
 
 if __name__ == "__main__":

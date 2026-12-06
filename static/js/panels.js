@@ -499,6 +499,16 @@ function newGroup(side) {
   title.focus();
 }
 
+// What you gave at sign-up. The server sends it to you alone; it stores the contact details only as a
+// keyed hash, so all it can show here is a masked hint.
+function privateDetails(p) {
+  if (!p || (p.age == null && !p.contact?.email && !p.contact?.phone)) return null;
+  const rows = [['Age', p.age], ['Gmail', p.contact?.email], ['Contact number', p.contact?.phone]].filter(([, v]) => v != null);
+  return section('Only you can see this', 'lock',
+    el('dl', { class: 'key-list' }, rows.map(([label, v]) => [el('dt', {}, label), el('dd', {}, String(v))])),
+    el('p', { class: 'muted small' }, 'Asked at sign-up so one person has one account. The server keeps only a keyed hash of your Gmail and number, never the address or number itself.'));
+}
+
 function settings(side) {
   sideHead(side, 'Profile and settings');
   const me = state.me;
@@ -535,6 +545,7 @@ function settings(side) {
     el('div', { class: 'side-form' },
       el('label', { class: 'field' }, el('span', {}, 'Your name'), name),
       el('label', { class: 'field' }, el('span', {}, 'About'), about)),
+    privateDetails(me.private),
     section('Security', 'shield',
       el('p', { class: 'muted small' }, 'Your fingerprint. Contacts see the same value next to your name.'),
       el('div', { class: 'mono fp' }, state.peerMe.fingerprint),

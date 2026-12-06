@@ -97,7 +97,8 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT PRIMARY KEY, display_name TEXT NOT NULL, about TEXT NOT NULL DEFAULT '',
   salt TEXT NOT NULL, iterations INTEGER NOT NULL, auth_hash TEXT NOT NULL, auth_salt TEXT NOT NULL,
   bundle TEXT NOT NULL, fingerprint TEXT NOT NULL, vault TEXT NOT NULL,
-  created REAL NOT NULL, last_seen REAL);
+  created REAL NOT NULL, last_seen REAL,
+  age INTEGER, email_index TEXT, phone_index TEXT, contact_hint TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, username TEXT NOT NULL, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS chats (
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, title TEXT, scheme TEXT NOT NULL,
@@ -204,6 +205,92 @@ def req_int(body, key):
     return v
 
 
+# ---------------------------------------------------------------------- contact details at sign-up
+# An email address or phone number is asked for only so that one person does not end up with several
+# accounts. The server keeps a keyed hash of each (enough to spot a repeat), a masked hint for the
+# owner, and never the address or number itself.
+
+MIN_AGE, MAX_AGE = 13, 120
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,24}$")
+GMAIL_DOMAINS = {"gmail.com", "googlemail.com"}
+
+
+def normalize_email(raw):
+    """Lower-case it, and for Gmail drop dots and +tags: Gmail delivers j.doe+x@gmail.com and
+    jdoe@googlemail.com to the same inbox as jdoe@gmail.com, so they are one person."""
+    e = raw.strip().lower()
+    if len(e) > 254 or not EMAIL_RE.match(e):
+        raise ApiError(HTTPStatus.BAD_REQUEST, "enter a valid email address, like name@gmail.com")
+    local, domain = e.rsplit("@", 1)
+    if domain in GMAIL_DOMAINS:
+        local, domain = local.split("+", 1)[0].replace(".", ""), "gmail.com"
+        if not local:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "enter a valid email address, like name@gmail.com")
+    return f"{local}@{domain}"
+
+
+def normalize_phone(raw):
+    """The number in international form, +<country code><number>. A number written without a country
+    code is taken as Indian (+91), with or without the leading 0."""
+    s = raw.strip()
+    bad = ApiError(HTTPStatus.BAD_REQUEST, "enter a valid phone number, like +91 98765 43210")
+    if not s or re.search(r"[^\d+\s().-]", s) or "+" in s[1:]:
+        raise bad
+    digits = re.sub(r"\D", "", s)
+    if s.startswith("+"):
+        pass
+    elif s.startswith("00"):
+        digits = digits[2:]
+    elif len(digits) == 10:
+        digits = "91" + digits
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = "91" + digits[1:]
+    elif len(digits) == 12 and digits.startswith("91"):
+        pass
+    else:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "add the country code, like +91 98765 43210")
+    if not 8 <= len(digits) <= 15 or digits.startswith("0"):
+        raise bad
+    if digits.startswith("91") and not re.fullmatch(r"91[6-9]\d{9}", digits):  # country codes are prefix-free
+        raise ApiError(HTTPStatus.BAD_REQUEST, "an Indian mobile number has 10 digits and starts with 6, 7, 8 or 9")
+    return "+" + digits
+
+
+def mask_email(e):
+    local, domain = e.split("@", 1)
+    return f"{local[0]}•••{local[-1] if len(local) > 1 else ''}@{domain}"
+
+
+def mask_phone(p):
+    if p.startswith("+91"):
+        return "+91 ••••••" + p[-4:]
+    return "+" + "•" * (len(p) - 5) + p[-4:]
+
+
+def load_contact_key(db_path):
+    """The key for the contact hashes lives outside the database (or in WGRAM_CONTACT_KEY), so a copied
+    database alone cannot be searched for a given phone number."""
+    env = os.environ.get("WGRAM_CONTACT_KEY")
+    if env:
+        return hashlib.sha256(env.encode()).digest()
+    path = os.path.join(os.path.dirname(os.path.abspath(db_path)), "contact.key")
+    for _ in range(2):
+        try:
+            with open(path, "rb") as f:
+                key = f.read()
+            if len(key) == 32:
+                return key
+            raise RuntimeError(f"{path} is damaged; delete it only together with the database")
+        except FileNotFoundError:
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                continue  # another server process made it first
+            with os.fdopen(fd, "wb") as f:
+                f.write(secrets.token_bytes(32))
+    raise RuntimeError(f"could not create {path}")
+
+
 class Hub:
     """All server state. SQLite holds what must survive a restart; queues fan events out to streams."""
 
@@ -217,6 +304,16 @@ class Hub:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        # Databases from before sign-up asked for age and contact details: add the columns. Their
+        # accounts keep working without them.
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(users)")}
+        for col, decl in (("age", "INTEGER"), ("email_index", "TEXT"), ("phone_index", "TEXT"),
+                          ("contact_hint", "TEXT NOT NULL DEFAULT '{}'")):
+            if col not in cols:
+                self.db.execute(f"ALTER TABLE users ADD COLUMN {col} {decl}")
+        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email_index)")  # NULLs may repeat
+        self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_phone ON users(phone_index)")
+        self.contact_key = load_contact_key(db_path)
         row = self.db.execute("SELECT v FROM meta WHERE k = 'secret'").fetchone()
         if row:
             self.secret = bytes.fromhex(row["v"])
@@ -260,6 +357,12 @@ class Hub:
             "last_seen": u["last_seen"],
             "created": u["created"],
         }
+
+    def me_view(self, u):
+        """A user's own record: the public one plus what only they may see. Never pushed to others or Eve."""
+        v = self.user_view(u)
+        v["private"] = {"age": u["age"], "contact": json.loads(u["contact_hint"] or "{}")}
+        return v
 
     def users_view(self):
         return [self.user_view(u) for u in self.all("SELECT * FROM users ORDER BY created")]
@@ -389,7 +492,21 @@ class Hub:
         username = req_str(body, "username", 20).lower()
         if not USERNAME_RE.match(username):
             raise ApiError(HTTPStatus.BAD_REQUEST, "username must be 3–20 characters: a–z, 0–9 or _")
-        display = req_str(body, "display_name", 40, required=False) or username
+        display = req_str(body, "display_name", 40)
+        age = body.get("age")
+        if not isinstance(age, int) or isinstance(age, bool) or not 0 < age <= MAX_AGE:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "enter your age in years")
+        if age < MIN_AGE:
+            raise ApiError(HTTPStatus.BAD_REQUEST, f"you must be {MIN_AGE} or older to sign up")
+        email = req_str(body, "email", 254, required=False) or None
+        phone = req_str(body, "phone", 32, required=False) or None
+        if not email and not phone:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "give an email address or a phone number")
+        email = normalize_email(email) if email else None
+        phone = normalize_phone(phone) if phone else None
+        email_index = self.contact_index("email", email)
+        phone_index = self.contact_index("phone", phone)
+        hint = {k: v for k, v in (("email", email and mask_email(email)), ("phone", phone and mask_phone(phone))) if v}
         salt = req_hex(body, "salt", 32)
         iterations = req_int(body, "iterations")
         if not 10_000 <= iterations <= 5_000_000:
@@ -409,18 +526,29 @@ class Hub:
         with self.lock:
             if self.one("SELECT 1 FROM users WHERE username = ?", (username,)):
                 raise ApiError(HTTPStatus.CONFLICT, f"'{username}' is taken, pick another username")
+            if email_index and self.one("SELECT 1 FROM users WHERE email_index = ?", (email_index,)):
+                raise ApiError(HTTPStatus.CONFLICT, "an account with this email address already exists")
+            if phone_index and self.one("SELECT 1 FROM users WHERE phone_index = ?", (phone_index,)):
+                raise ApiError(HTTPStatus.CONFLICT, "an account with this phone number already exists")
             self.run(
-                "INSERT INTO users (username, display_name, about, salt, iterations, auth_hash, auth_salt, bundle, fingerprint, vault, created) "
-                "VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO users (username, display_name, about, salt, iterations, auth_hash, auth_salt, bundle, fingerprint, vault, "
+                "created, age, email_index, phone_index, contact_hint) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (username, display, salt, iterations, auth_hash, auth_salt,
-                 json.dumps(bundle), fingerprint, json.dumps(vault), now()),
+                 json.dumps(bundle), fingerprint, json.dumps(vault), now(), age, email_index, phone_index, json.dumps(hint)),
             )
             token = self.new_session(username)
             self.db.commit()
-            user = self.user_view(self.one("SELECT * FROM users WHERE username = ?", (username,)))
+            row = self.one("SELECT * FROM users WHERE username = ?", (username,))
+            user = self.user_view(row)
             self.push_all("user", user)
             self.push_eve("user", user)
-            return {"token": token, "user": user}
+            return {"token": token, "user": self.me_view(row)}
+
+    def contact_index(self, kind, value):
+        """A keyed hash of a normalised email or phone number: equal for the same person, useless without the key."""
+        if not value:
+            return None
+        return hmac.new(self.contact_key, f"{kind}:{value}".encode(), hashlib.sha256).hexdigest()
 
     def prelogin(self, body):
         username = str(body.get("username", "")).strip().lower()
@@ -447,7 +575,7 @@ class Hub:
             with self.lock:
                 token = self.new_session(username)
                 self.db.commit()
-            return {"token": token, "user": self.user_view(u), "vault": json.loads(u["vault"])}
+            return {"token": token, "user": self.me_view(u), "vault": json.loads(u["vault"])}
         self.limiter.hit("login-ip", ip)
         self.limiter.hit("login-user", username)
         time.sleep(0.4)
@@ -470,10 +598,11 @@ class Hub:
             if about is not None:
                 self.run("UPDATE users SET about = ? WHERE username = ?", (about.strip(), user["username"]))
             self.db.commit()
-            view = self.user_view(self.one("SELECT * FROM users WHERE username = ?", (user["username"],)))
+            row = self.one("SELECT * FROM users WHERE username = ?", (user["username"],))
+            view = self.user_view(row)
             self.push_all("user", view)
             self.push_eve("user", view)
-            return {"user": view}
+            return {"user": self.me_view(row)}
 
     # ------------------------------------------------------------------ chats
 
@@ -860,7 +989,7 @@ class Hub:
             q = queue.Queue()
             was_online = self.online(name)
             self.streams.setdefault(name, set()).add(q)
-            boot = {"me": self.user_view(user), "users": self.users_view(), "chats": self.chats_for(name), "now": now()}
+            boot = {"me": self.me_view(user), "users": self.users_view(), "chats": self.chats_for(name), "now": now()}
             if not was_online:
                 self.push_all("presence", {"username": name, "online": True, "last_seen": user["last_seen"]})
             return q, [("bootstrap", boot)]
@@ -1141,7 +1270,7 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/me":
                 user = self._user()
                 with hub.lock:
-                    return self._json(HTTPStatus.OK, {"user": hub.user_view(user)})
+                    return self._json(HTTPStatus.OK, {"user": hub.me_view(user)})
             if p == "/api/stream":
                 user = self._user()
                 q, initial = hub.open_stream(user)

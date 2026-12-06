@@ -22,7 +22,7 @@ would, and prints one line per attack:
   ok    cannot read a private chat's messages
   ok    cannot download a private chat's photo
   ...
-92 attacks and checks, 92 blocked or passed, 0 failed
+112 attacks and checks, 112 blocked or passed, 0 failed
 ```
 
 It needs the `openssl` command, like `--https` does, and takes about a minute. It exits with 1 if any
@@ -35,8 +35,8 @@ The suite tells the two versions apart:
 
 - The version from before the review fails **18 checks**. Its denial-of-service section also stops
   partway: a deeply nested JSON body drops the connection.
-- The current version passes all **92**, including nine checks added later for the hosted (Render)
-  setup.
+- The current version passes all **112**, including nine checks added later for the hosted (Render)
+  setup and twenty for the details asked at sign-up.
 
 What the suite cannot do from one computer:
 
@@ -168,6 +168,31 @@ On the public demo, `/eve` is open on purpose (`--eve-remote`): showing what the
 point of the project. Anyone can watch who talks to whom and when. Don't use a password there that
 you use anywhere else. Free Render services sleep after 15 idle minutes and lose their database when
 they do.
+
+### 8. Details asked at sign-up
+
+Sign-up asks for a full name, an age (13 or over) and a Gmail address or contact number, so that one
+person does not open several accounts. Collecting these makes the server a target for them, so it keeps
+as little as it can:
+
+| Concern | What the server does | Tested |
+|---|---|---|
+| The same person signs up twice with the address or number written differently | Both are normalised first. Gmail ignores dots and `+tags` and treats `googlemail.com` as `gmail.com`. Numbers become `+<country code><number>`, and one written without a country code is taken as Indian (+91), with or without the leading 0 | yes |
+| A copied database would hand out everyone's email address and phone number | The server stores only an HMAC-SHA-256 of each, keyed with `data/contact.key` (or `WGRAM_CONTACT_KEY`), plus a masked hint such as `j•••e@gmail.com` for the owner | yes |
+| Other users or the public Eve console would see them | Age and the hints go only to the account's owner. Other users get the name, as before. Eve gets neither | yes |
+| An account from before this change | Still signs in. Its age and contact details are empty | yes |
+
+What this does not do:
+
+- **The address or number is not verified.** Anyone can type an address that is not theirs, and someone
+  set on a second account can use a second address. That would take a code sent by email or SMS, or
+  Sign in with Google.
+- **Sign-up reveals whether an address or number is taken.** That is what refusing a duplicate means.
+  The per-address sign-up limit (20 an hour) slows down anyone checking a list.
+- **Phone numbers are guessable if the key leaks too.** Indian mobile numbers are only ten digits, so
+  with both the database and `contact.key` an attacker could try them all. Keep the key apart from
+  backups of the database. If the key is lost, the stored hashes no longer match, and old addresses
+  could sign up again.
 
 ## What the review found and fixed
 

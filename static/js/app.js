@@ -92,7 +92,10 @@ function showAuth(mode = 'login', notice = sessionStorage.getItem('ee-notice') |
       }
     });
   } else {
-    const display = el('input', { name: 'display', autocomplete: 'name', maxlength: 40, placeholder: 'Ada Lovelace' });
+    const display = el('input', { name: 'display', autocomplete: 'name', required: true, maxlength: 40, placeholder: 'Ada Lovelace' });
+    const age = el('input', { name: 'age', type: 'number', inputmode: 'numeric', required: true, min: 13, max: 120, step: 1, placeholder: '21' });
+    const email = el('input', { name: 'email', type: 'email', autocomplete: 'email', maxlength: 254, autocapitalize: 'none', spellcheck: false, placeholder: 'ada@gmail.com' });
+    const phone = el('input', { name: 'phone', type: 'tel', autocomplete: 'tel', maxlength: 32, placeholder: '+91 98765 43210' });
     const username = el('input', { name: 'username', autocomplete: 'username', required: true, maxlength: 20, autocapitalize: 'none', spellcheck: false, placeholder: 'ada_lovelace' });
     const USER_HINT = '3–20 characters: a–z, 0–9 and _. This is how people find you.';
     const userHint = el('small', { class: 'muted' }, USER_HINT);
@@ -121,7 +124,10 @@ function showAuth(mode = 'login', notice = sessionStorage.getItem('ee-notice') |
     const submit = el('button', { type: 'submit', class: 'btn primary full' }, 'Create account');
     const steps = el('ol', { class: 'keygen' });
     form = el('form', { class: 'auth-form', novalidate: true },
-      field('Your name', display, 'Shown to people you chat with'),
+      el('div', { class: 'field-row name-age' }, field('Full name', display), field('Age', age)),
+      el('small', { class: 'field-hint muted' }, 'Your name is shown to people you chat with. Your age is seen only by you.'),
+      el('div', { class: 'field-row' }, field('Gmail', email), field('Contact number', phone)),
+      el('small', { class: 'field-hint muted' }, 'Give at least one, so the same person cannot open a second account. No one else sees them, and the server keeps only a scrambled (keyed-hash) copy. Numbers without a country code are taken as Indian (+91).'),
       field('Username', username, userHint),
       el('div', { class: 'field-row' }, field('Password', password), field('Confirm password', confirm)),
       el('small', { class: 'field-hint muted' }, 'At least 8 characters. Your password never leaves this browser.'),
@@ -131,6 +137,14 @@ function showAuth(mode = 'login', notice = sessionStorage.getItem('ee-notice') |
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = username.value.trim().toLowerCase();
+      const years = Number(age.value);
+      const mail = email.value.trim(), tel = phone.value.trim();
+      if (!display.value.trim()) { display.focus(); return setStatus('Enter your full name', 'error'); }
+      if (!age.value || !Number.isInteger(years) || years < 1 || years > 120) { age.focus(); return setStatus('Enter your age in years', 'error'); }
+      if (years < 13) { age.focus(); return setStatus('You must be 13 or older to sign up', 'error'); }
+      if (!mail && !tel) { email.focus(); return setStatus('Give a Gmail address or a contact number', 'error'); }
+      if (mail && !/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(mail)) { email.focus(); return setStatus('Enter a valid email address, like name@gmail.com', 'error'); }
+      if (tel && (/[^\d+\s().-]/.test(tel) || tel.replace(/\D/g, '').length < 8)) { phone.focus(); return setStatus('Enter a valid phone number, like +91 98765 43210', 'error'); }
       if (!checkUsername() || !USERNAME_RE.test(name)) { username.focus(); return setStatus('Username must be 3–20 characters: a–z, 0–9 or _', 'error'); }
       if (password.value.length < 8) return setStatus('Use at least 8 characters for the password', 'error');
       if (password.value !== confirm.value) return setStatus('The passwords do not match', 'error');
@@ -151,7 +165,8 @@ function showAuth(mode = 'login', notice = sessionStorage.getItem('ee-notice') |
         const keys = P.accountKeys(password.value, salt, P.KDF_ITERATIONS);
         const bundle = Suite.publicBundle(identity);
         const r = await Net.post('/api/register', {
-          username: name, display_name: display.value.trim() || name, salt: bytesToHex(salt), iterations: P.KDF_ITERATIONS,
+          username: name, display_name: display.value.trim(), age: years, email: mail, phone: tel,
+          salt: bytesToHex(salt), iterations: P.KDF_ITERATIONS,
           auth_key: keys.authKey, bundle, fingerprint: Suite.fingerprint(bundle), vault: P.sealVault(identity, keys),
         });
         saveSession({ token: r.token, username: name, identity, remember: remember.checked });
@@ -247,7 +262,7 @@ function onBootstrap(b) {
 
 function onUser(u) {
   state.users.set(u.username, u);
-  if (isMe(u.username)) state.me = u;
+  if (isMe(u.username)) state.me = { ...u, private: u.private || state.me?.private }; // others' copies omit it
   schedule('list', 'header', 'drawer');
   if (state.side !== 'chats') renderSidebar();
 }

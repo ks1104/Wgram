@@ -15,7 +15,9 @@ and accounts and messages are wiped. Anyone can open `/eve` there, so don't use 
 anywhere else.
 
 - **A normal messenger**:
-  - Sign up with a username and password, then log in from any browser.
+  - Sign up with your full name, age, a Gmail address or contact number (at least one), a username
+    and a password, then log in from any browser. One Gmail address or number gives one account:
+    `j.doe+x@gmail.com` counts as `jdoe@gmail.com`, and `098765 43210` as `+91 98765 43210`.
   - Direct chats and groups of up to 64 people, with admins.
   - Photos and documents up to 10 MB each, sent from the attach menu, by drag and drop, or by
     pasting.
@@ -29,8 +31,9 @@ anywhere else.
   message, the AES rounds, and the exact JSON the server stored.
 - **Secret sums**: everyone in a group adds a number. The server totals them with Paillier's
   homomorphism without seeing any of them.
-- **Eve, the eavesdropper** (`/eve`) shows everything the server holds and breaks the deliberately
-  weak schemes live. The strong ones stay locked.
+- **Eve, the eavesdropper** (`/eve`) shows everything the server holds about chats and breaks the
+  deliberately weak schemes live. The strong ones stay locked. Ages and sign-up contact details are
+  left out, because `/eve` can be public.
 - **No dependencies**: Python standard library and SQLite on the server, plain JavaScript (`BigInt`)
   in the browser.
 
@@ -46,7 +49,8 @@ Or download the code as a ZIP from
 [github.com/ks1104/Wgram](https://github.com/ks1104/Wgram)
 (*Code* → *Download ZIP*).
 
-1. Open **http://127.0.0.1:8000** and create an account.
+1. Open **http://127.0.0.1:8000** and create an account: your name, age (13 or over), a Gmail
+   address and/or contact number, a username and a password.
    - Your browser generates RSA, Rabin, Paillier, Diffie–Hellman and elliptic-curve keys. This takes
      about 2 s for 2048-bit keys; pick the 1024-bit profile on slow machines.
 2. Create a second account in another browser, a private window or another profile. Sessions are
@@ -317,9 +321,9 @@ node tests/crypto.test.mjs
 python tests/security_test.py
 ```
 
-The second command attacks a throw-away copy of the server, as an outsider would: 92 checks for
+The second command attacks a throw-away copy of the server, as an outsider would: 112 checks for
 eavesdropping, man-in-the-middle, malicious websites, password guessing, nosy users, denial of
-service and the hosted (Render) setup. [SECURITY.md](SECURITY.md) has the threat model, what each check means, and how to test with
+service, the hosted (Render) setup and duplicate accounts. [SECURITY.md](SECURITY.md) has the threat model, what each check means, and how to test with
 Wireshark, nmap or OWASP ZAP.
 
 49 tests cover the crypto modules, the message protocol and the attacks. Where possible they check
@@ -345,6 +349,7 @@ against independent references:
 ```
 server.py                  accounts, chats, messages, attachments, polls, SSE streams, HTTPS (stdlib + SQLite)
 data/messenger.db          created on first run
+data/contact.key           key for the sign-up contact hashes, kept apart from the database
 data/tls/                  local certificate authority and server certificate (--https)
 static/index.html          the messenger
 static/eve.html            the eavesdropper console
