@@ -22,7 +22,7 @@ would, and prints one line per attack:
   ok    cannot read a private chat's messages
   ok    cannot download a private chat's photo
   ...
-89 attacks and checks, 89 blocked or passed, 0 failed
+92 attacks and checks, 92 blocked or passed, 0 failed
 ```
 
 It needs the `openssl` command, like `--https` does, and takes about a minute. It exits with 1 if any
@@ -35,7 +35,7 @@ The suite tells the two versions apart:
 
 - The version from before the review fails **18 checks**. Its denial-of-service section also stops
   partway: a deeply nested JSON body drops the connection.
-- The current version passes all **89**, including six checks added later for the hosted (Render)
+- The current version passes all **92**, including nine checks added later for the hosted (Render)
   setup.
 
 What the suite cannot do from one computer:
@@ -152,12 +152,17 @@ request to the app over plain HTTP. That changes four things:
 
 | Concern | What the server does | Tested |
 |---|---|---|
-| Every connection now comes from the proxy, so per-address limits would treat all visitors as one | With `--trust-proxy`, the client's address comes from `X-Forwarded-For`. Render appends to that header rather than replacing it, so a visitor can write anything at its start. The server counts entries from the right (one per proxy hop) and never trusts the first one | yes |
+| Every connection now comes from the proxy, so per-address limits would treat all visitors as one | With `--trust-proxy N`, the client's address comes from `X-Forwarded-For`. Render appends to that header rather than replacing it, so a visitor can write anything at its start. The server counts N entries from the right and never trusts the first one | yes |
+| Counting the wrong number of hops | On Render the header ends `visitor, Cloudflare edge, Render balancer`, so `render.yaml` uses `--trust-proxy 3`. With 1, the server would see Render's balancers, which change from one request to the next: visitors would share limits and one person could spread requests across them | yes |
+| The connection itself comes from this machine (Render's sidecar) | `/eve` without `--eve-remote` is only for visitors the proxies record as local. A request with too short an `X-Forwarded-For` is refused, not treated as local | yes |
 | The per-address connection cap would cap the proxy itself | Lifted behind a proxy. Holding back connection floods is then the proxy's job | yes |
 | The DNS-rebinding check would refuse the public name | Render's `RENDER_EXTERNAL_HOSTNAME` is accepted automatically. `--allow-host` adds a custom domain | yes |
 | Render's health checker may use an internal host name | `/api/health` skips the host check. It reveals nothing | yes |
 
 Never use `--trust-proxy` when clients connect directly: anyone could then choose their own address.
+The hop count was measured in December 2026. If Render adds a proxy, the access log will show
+Cloudflare or `10.x` addresses instead of visitors' own; if it removes one, a visitor could choose
+their own address. Check the access log after a platform change.
 
 On the public demo, `/eve` is open on purpose (`--eve-remote`): showing what the server sees is the
 point of the project. Anyone can watch who talks to whom and when. Don't use a password there that

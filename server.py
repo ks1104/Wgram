@@ -907,21 +907,27 @@ class Handler(BaseHTTPRequestHandler):
         return self.server_version
     timeout = REQUEST_TIMEOUT  # applied to the socket by BaseHTTPRequestHandler.setup()
 
-    def _ip(self):
-        """The client's address. Behind a proxy (--trust-proxy N) every connection comes from the proxy, so
-        take the address the proxy recorded instead. Proxies append to X-Forwarded-For and a client can put
-        anything at the start of it, so count N entries from the right: those are the ones our own proxies
-        added."""
+    def _forwarded_ip(self):
+        """The client address our proxies recorded (--trust-proxy N), or None without one. Proxies append to
+        X-Forwarded-For and a client can put anything at the start of it, so count N entries from the right:
+        those are the ones our own proxies added. On Render the header ends "client, Cloudflare edge, Render
+        balancer", so N is 3."""
         hops = self.proxy_hops
         headers = getattr(self, "headers", None)
-        if hops and headers is not None:
-            chain = [p.strip() for p in (headers.get("X-Forwarded-For") or "").split(",") if p.strip()]
-            if len(chain) >= hops:
-                try:
-                    return str(ipaddress.ip_address(chain[-hops]))
-                except ValueError:
-                    pass
-        return self.client_address[0]
+        if not hops or headers is None:
+            return None
+        chain = [p.strip() for p in (headers.get("X-Forwarded-For") or "").split(",") if p.strip()]
+        if len(chain) < hops:
+            return None
+        try:
+            return str(ipaddress.ip_address(chain[-hops]))
+        except ValueError:
+            return None
+
+    def _ip(self):
+        """The client's address. Behind a proxy every connection comes from the proxy, so use the address it
+        recorded; a request it did not forward (the platform's own health checks) keeps the connection's."""
+        return self._forwarded_ip() or self.client_address[0]
 
     def address_string(self):  # what the access log shows
         return self._ip()
@@ -931,8 +937,13 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if self.hub.eve_remote:
             return True
+        # Behind a proxy the connection itself often comes from this machine (a local proxy or the host's
+        # sidecar), so only the proxies' record can show the visitor is local. Without one, refuse.
+        ip = self._forwarded_ip() if self.proxy_hops else self.client_address[0]
+        if ip is None:
+            return False
         try:
-            return ipaddress.ip_address(self._ip()).is_loopback
+            return ipaddress.ip_address(ip).is_loopback
         except ValueError:
             return False
 
@@ -1431,7 +1442,7 @@ def main():
     ap.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                     help="another host name this server may be reached by (IP addresses and localhost always work)")
     ap.add_argument("--trust-proxy", type=int, nargs="?", const=1, default=0, metavar="HOPS",
-                    help="running behind HOPS reverse proxies (default 1), e.g. on Render: take the client's "
+                    help="running behind HOPS reverse proxies (default 1; Render needs 3): take the client's "
                          "address from X-Forwarded-For. Never use this when clients connect directly")
     ap.add_argument("--request-timeout", type=float, default=REQUEST_TIMEOUT, help=argparse.SUPPRESS)
     ap.add_argument("--https", action="store_true",

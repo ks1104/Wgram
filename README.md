@@ -8,6 +8,12 @@ and typing indicators. Every message is encrypted in the browser with RSA, Rabin
 Diffie–Hellman, ECDH, EC-ElGamal and AES-128, all implemented from scratch. The server stores only
 ciphertext.
 
+**Try it: [encrypting-equations-messenger.onrender.com](https://encrypting-equations-messenger.onrender.com)**
+(and the eavesdropper's view at [/eve](https://encrypting-equations-messenger.onrender.com/eve)).
+It runs on Render's free plan: after 15 idle minutes it sleeps, the next visit takes about a minute,
+and accounts and messages are wiped. Anyone can open `/eve` there, so don't use a password you use
+anywhere else.
+
 - **A normal messenger**:
   - Sign up with a username and password, then log in from any browser.
   - Direct chats and groups of up to 64 people, with admins.
@@ -62,7 +68,7 @@ Options:
 | `--no-eve` | Turn off the `/eve` console |
 | `--eve-remote` | Let other devices open `/eve` too (by default only the server's machine can) |
 | `--allow-host NAME` | Accept another host name, such as `mypc.lan`. IP addresses, `localhost` and this computer's name always work; other names are refused to stop DNS rebinding |
-| `--trust-proxy [HOPS]` | Running behind HOPS reverse proxies (default 1), as on Render: take each visitor's address from `X-Forwarded-For`. Never use it when clients connect directly |
+| `--trust-proxy [HOPS]` | Running behind HOPS reverse proxies (default 1; Render needs 3): take each visitor's address from `X-Forwarded-For`. Never use it when clients connect directly |
 
 ### On your Wi-Fi, over HTTPS
 
@@ -115,12 +121,14 @@ New-NetFirewallRule -DisplayName "Encrypting Equations Messenger" -Direction Inb
 The repository includes a [Render](https://render.com) Blueprint, `render.yaml`. To run your own
 copy on Render's free plan:
 
-1. Sign in at render.com and connect your GitHub account.
-2. Choose **New** → **Blueprint**, pick this repository and apply.
+1. Sign in at render.com.
+2. Choose **New** → **Blueprint**, then pick your copy of this repository (connect GitHub) or paste
+   its public URL, and deploy.
 
 Render serves the app over HTTPS at `https://<service-name>.onrender.com`, so devices need no
 certificate setup. Render passes the port and public name to the server, which runs with
-`--trust-proxy` (visitor addresses come from Render's proxy) and `--eve-remote` (`/eve` is public, as
+`--trust-proxy 3` (each request passes a Cloudflare edge and a Render balancer, and the visitor's
+address is the third `X-Forwarded-For` entry from the right) and `--eve-remote` (`/eve` is public, as
 a demo). Free services sleep after 15 idle minutes; the next visit takes about a minute, and accounts
 and messages are wiped. See [SECURITY.md](SECURITY.md#7-on-a-public-host-behind-a-proxy-render).
 
@@ -309,7 +317,7 @@ node tests/crypto.test.mjs
 python tests/security_test.py
 ```
 
-The second command attacks a throw-away copy of the server, as an outsider would: 89 checks for
+The second command attacks a throw-away copy of the server, as an outsider would: 92 checks for
 eavesdropping, man-in-the-middle, malicious websites, password guessing, nosy users, denial of
 service and the hosted (Render) setup. [SECURITY.md](SECURITY.md) has the threat model, what each check means, and how to test with
 Wireshark, nmap or OWASP ZAP.

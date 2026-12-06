@@ -715,15 +715,21 @@ def password_guessing(t):
 
 
 def behind_proxy(t):
-    """The public deployment: plain HTTP behind a hosting proxy (Render), started as in render.yaml."""
-    heading("7. Behind a hosting proxy, as deployed on Render")
-    port, public = PORT + 3, "demo-messenger.onrender.com"
-    env = dict(os.environ, RENDER_EXTERNAL_HOSTNAME=public, PORT=str(port))
-    proc = subprocess.Popen([sys.executable, "-u", SERVER, "--host", "127.0.0.1", "--trust-proxy", "--eve-remote",
-                             "--db", os.path.join(TMP, "proxy.db"), "--request-timeout", str(TIMEOUT)],
-                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    """The public deployment: plain HTTP behind a hosting proxy (Render), started as in render.yaml.
 
-    def call(method, path, headers=None, body=None):
+    Measured on Render: the app's connection comes from a local sidecar (127.0.0.1) and X-Forwarded-For
+    ends "visitor, Cloudflare edge, Render balancer", with a different edge and balancer from one request
+    to the next. Anything the visitor sent comes before those three."""
+    heading("7. Behind a hosting proxy, as deployed on Render")
+    public = "demo-messenger.onrender.com"
+
+    def start(port, *extra):
+        env = dict(os.environ, RENDER_EXTERNAL_HOSTNAME=public, PORT=str(port))
+        return subprocess.Popen([sys.executable, "-u", SERVER, "--host", "127.0.0.1", "--trust-proxy", "3", *extra,
+                                 "--db", os.path.join(TMP, f"proxy{port}.db"), "--request-timeout", str(TIMEOUT)],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def call(port, method, path, headers=None, body=None):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         try:
             conn.request(method, path, body=json.dumps(body).encode() if body is not None else None,
@@ -734,26 +740,39 @@ def behind_proxy(t):
         finally:
             conn.close()
 
-    try:
+    def wait_up(port):
         for _ in range(100):
             try:
-                if call("GET", "/api/health") == 200:
-                    break
+                if call(port, "GET", "/api/health") == 200:
+                    return
             except OSError:
                 time.sleep(0.1)
-        check(f"answers on its public name ({public})", call("GET", "/") == 200)
-        check("still refuses other host names (DNS rebinding)", call("GET", "/", {"Host": "evil.example"}) == 421)
-        check("the platform's health check works under an internal name",
-              call("GET", "/api/health", {"Host": "srv-internal:10000"}) == 200)
 
-        # Every request arrives from the proxy, so limits must follow the address the proxy recorded:
-        # the last X-Forwarded-For entry. An attacker can write anything in front of it.
+    def rand_ip(*prefix):
+        return ".".join([*map(str, prefix)] + [str(secrets.randbelow(250) + 1) for _ in range(4 - len(prefix))])
+
+    def via_render(visitor, sent=None):
+        """X-Forwarded-For as Render delivers it: what the visitor sent, then the three added entries."""
+        added = [visitor, rand_ip(172, 68), rand_ip(10)]
+        return {"X-Forwarded-For": ", ".join(([sent] if sent else []) + added)}
+
+    port = PORT + 3
+    proc = start(port, "--eve-remote")
+    try:
+        wait_up(port)
+        check(f"answers on its public name ({public})", call(port, "GET", "/", via_render("198.51.100.1")) == 200)
+        check("still refuses other host names (DNS rebinding)",
+              call(port, "GET", "/", {"Host": "evil.example", **via_render("198.51.100.1")}) == 421)
+        check("the platform's health check works under an internal name, with no X-Forwarded-For",
+              call(port, "GET", "/api/health", {"Host": "srv-internal:10000"}) == 200)
+
+        # Every request arrives from the proxy, so limits must follow the address the proxies recorded, three
+        # entries from the right. Counting one would land on Render's balancers, which change per request.
         limit, s, n = S.LIMITS["register-ip"][0], None, 0
         bundle = {"v": 1, "rsa": {}, "rabin": {}, "paillier": {"n": format(N_, "x")}, "dh": {}, "ecdh": {}, "eceg": {}}
 
-        def signup(real_ip):
-            spoof = ".".join(str(secrets.randbelow(250) + 1) for _ in range(4))
-            return call("POST", "/api/register", {"X-Forwarded-For": f"{spoof}, {real_ip}"},
+        def signup(visitor):
+            return call(port, "POST", "/api/register", via_render(visitor, sent=rand_ip()),
                         {"username": "p" + secrets.token_hex(4), "salt": "aa" * 16, "iterations": 300000,
                          "auth_key": secrets.token_hex(32), "bundle": bundle, "fingerprint": "fp", "vault": VAULT})
 
@@ -761,21 +780,41 @@ def behind_proxy(t):
             s = signup("198.51.100.7")
             if s == 429:
                 break
-        check(f"limits follow the real visitor: a faked X-Forwarded-For start did not help, cut off after {n - 1} sign-ups",
+        check(f"limits follow the real visitor across changing Cloudflare edges and Render balancers, "
+              f"and a faked X-Forwarded-For start does not help: cut off after {n - 1} sign-ups",
               s == 429 and n - 1 <= limit, (s, n))
-        check("... while another visitor behind the same proxy is unaffected", signup("198.51.100.8") == 200)
+        check("... while another visitor behind the same proxies is unaffected", signup("198.51.100.8") == 200)
 
         held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(S.MAX_CONNECTIONS_PER_IP + 10)]
-        ok = call("GET", "/api/health") == 200
+        ok = call(port, "GET", "/api/health") == 200
         for c in held:
             c.close()
         check(f"{S.MAX_CONNECTIONS_PER_IP + 10} open connections from the proxy's one address are not refused", ok)
     finally:
-        proc.terminate()
-        try:
-            proc.wait(5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        stop(proc)
+
+    # Without --eve-remote, /eve is for this machine only. Behind Render the connection itself comes from
+    # 127.0.0.1, so that must not count as local.
+    port = PORT + 4
+    proc = start(port)
+    try:
+        wait_up(port)
+        check("without --eve-remote, a request with no X-Forwarded-For from the local sidecar does not open /eve",
+              call(port, "GET", "/eve") == 404)
+        check("... nor does a visitor who writes 127.0.0.1 at the start of X-Forwarded-For",
+              call(port, "GET", "/eve", via_render("198.51.100.9", sent="127.0.0.1")) == 404)
+        check("... nor a header too short to hold the proxies' record",
+              call(port, "GET", "/eve", {"X-Forwarded-For": "127.0.0.1, 127.0.0.1"}) == 404)
+    finally:
+        stop(proc)
+
+
+def stop(proc):
+    proc.terminate()
+    try:
+        proc.wait(5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
 
 
 SECTIONS = [wifi_attacker, malicious_website, account_theft, nosy_member, denial_of_service, password_guessing, behind_proxy]

@@ -1,7 +1,9 @@
 # Render Blueprint: runs the messenger as a free Render web service.
-# Render serves HTTPS and forwards each request to the app over plain HTTP, adding the visitor's
-# address to X-Forwarded-For (hence --trust-proxy). The port comes from $PORT and the public host
-# name from $RENDER_EXTERNAL_HOSTNAME, both set by Render.
+# Render serves HTTPS and forwards each request to the app over plain HTTP. Each request passes a
+# Cloudflare edge and a Render load balancer, and X-Forwarded-For arrives as
+#   <anything the visitor sent>, visitor, Cloudflare edge, Render balancer
+# so the visitor is the third entry from the right (hence --trust-proxy 3; measured December 2026).
+# The port comes from $PORT and the public host name from $RENDER_EXTERNAL_HOSTNAME, both set by Render.
 #
 # This is a public demo, so /eve is open to visitors (--eve-remote): it shows what the server sees.
 # Free services sleep after 15 idle minutes and lose their database when they do.
@@ -11,6 +13,6 @@ services:
     runtime: python
     plan: free
     buildCommand: python --version
-    startCommand: python -u server.py --host 0.0.0.0 --trust-proxy --eve-remote
+    startCommand: python -u server.py --host 0.0.0.0 --trust-proxy 3 --eve-remote
     healthCheckPath: /api/health
     autoDeploy: true
