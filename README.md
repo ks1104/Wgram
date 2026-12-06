@@ -243,7 +243,7 @@ That metadata is the honest cost of a central server. The contents are a differe
 ## Changes from the project templates
 
 The original templates and the project's end-term report are in [`original-project/`](original-project),
-unchanged: one folder per algorithm under
+unchanged: the templates in
 [`original-project/algorithms/`](original-project/algorithms), and the report at
 [`original-project/report/Encrypting_equations_report.pdf`](original-project/report/Encrypting_equations_report.pdf).
 
@@ -341,7 +341,7 @@ tests/crypto.test.mjs      crypto and protocol tests
 tests/security_test.py     attack suite against a throw-away server
 SECURITY.md                threat model, defences, how to test, what is not protected
 original-project/
-  algorithms/<name>/       the original template(s) for each algorithm, with a short README
+  algorithms/              the original templates (C, C++, Python, notebooks)
   report/                  the project's end-term report (PDF)
 ```
 

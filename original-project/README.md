@@ -23,22 +23,22 @@ The files are the originals, unchanged.
 
 ## Algorithms
 
-One folder per algorithm:
+All the templates are in [`algorithms/`](algorithms):
 
 | Algorithm | Files | In the messenger |
 |---|---|---|
-| [RSA](algorithms/RSA) | [`RSA-GMP.c`](algorithms/RSA/RSA-GMP.c), [`String_RSA.cpp`](algorithms/RSA/String_RSA.cpp) | RSA + AES-128 scheme (RSA wraps each message key) |
-| [Chinese Remainder Theorem](algorithms/CRT) | [`String_CRT.cpp`](algorithms/CRT/String_CRT.cpp) | RSA decryption, which uses the CRT to work mod p and mod q separately |
-| [Diffie–Hellman key exchange](algorithms/Diffie-Hellman) | [`String_Difflie-Hellmam_Key_Exchange.cpp`](algorithms/Diffie-Hellman/String_Difflie-Hellmam_Key_Exchange.cpp) | DH-2048 + AES-128 scheme |
-| [Elliptic curves](algorithms/Elliptic-Curves) | [`ecc_rational_addition.c`](algorithms/Elliptic-Curves/ecc_rational_addition.c), [`ecc_finite.c`](algorithms/Elliptic-Curves/ecc_finite.c) | The curve arithmetic behind ECDH and EC-ElGamal (secp256k1 and the report's toy curve) |
-| [Elliptic-curve Diffie–Hellman (ECDH)](algorithms/ECDH) | [`ECDH.c`](algorithms/ECDH/ECDH.c) | ECDH + AES-128 (the default scheme), and the deliberately weak report-curve ECDH |
-| [Elliptic-curve ElGamal](algorithms/EC-ElGamal) | [`elgamal.c`](algorithms/EC-ElGamal/elgamal.c) | EC-ElGamal + AES-128, and the deliberately weak report-curve EC-ElGamal |
-| [AES-128](algorithms/AES-128) | [`AES_128bit_encryption.ipynb`](algorithms/AES-128/AES_128bit_encryption.ipynb) | Every scheme: message bodies, photos and the password vault are encrypted with AES-128 |
-| [Rabin cryptosystem](algorithms/Rabin) | [`Rabin_Cryptosystem.ipynb`](algorithms/Rabin/Rabin_Cryptosystem.ipynb) | Rabin + AES-128 scheme |
-| [Paillier cryptosystem](algorithms/Paillier) | [`Pallier_CyrptoSystem.ipynb`](algorithms/Paillier/Pallier_CyrptoSystem.ipynb) | Paillier + AES-128 scheme, and the secret-sum polls |
-| [Affine cipher](algorithms/Affine-Cipher) | [`Affine_encryption.cpp`](algorithms/Affine-Cipher/Affine_encryption.cpp) | Affine scheme (one-to-one chats, text only), which Eve breaks by brute force |
-| [Hill cipher](algorithms/Hill-Cipher) | [`Hill_Cipher _algorithm.py`](algorithms/Hill-Cipher/Hill_Cipher%20_algorithm.py) | Hill scheme (one-to-one chats, text only) |
-| [Big-number arithmetic on strings](algorithms/String-Arithmetic) | [`String_Functions_Snippet.cpp`](algorithms/String-Arithmetic/String_Functions_Snippet.cpp) | The BigInt helpers in `static/js/crypto/bigint.js` |
+| RSA | [`RSA-GMP.c`](algorithms/RSA-GMP.c), [`String_RSA.cpp`](algorithms/String_RSA.cpp) | RSA + AES-128 scheme (RSA wraps each message key) |
+| Chinese Remainder Theorem | [`String_CRT.cpp`](algorithms/String_CRT.cpp) | RSA decryption, which uses the CRT to work mod p and mod q separately |
+| Diffie–Hellman key exchange | [`String_Difflie-Hellmam_Key_Exchange.cpp`](algorithms/String_Difflie-Hellmam_Key_Exchange.cpp) | DH-2048 + AES-128 scheme |
+| Elliptic curves | [`ecc_rational_addition.c`](algorithms/ecc_rational_addition.c), [`ecc_finite.c`](algorithms/ecc_finite.c) | The curve arithmetic behind ECDH and EC-ElGamal (secp256k1 and the report's toy curve) |
+| Elliptic-curve Diffie–Hellman (ECDH) | [`ECDH.c`](algorithms/ECDH.c) | ECDH + AES-128 (the default scheme), and the deliberately weak report-curve ECDH |
+| Elliptic-curve ElGamal | [`elgamal.c`](algorithms/elgamal.c) | EC-ElGamal + AES-128, and the deliberately weak report-curve EC-ElGamal |
+| AES-128 | [`AES_128bit_encryption.ipynb`](algorithms/AES_128bit_encryption.ipynb) | Every scheme: message bodies, photos and the password vault are encrypted with AES-128 |
+| Rabin cryptosystem | [`Rabin_Cryptosystem.ipynb`](algorithms/Rabin_Cryptosystem.ipynb) | Rabin + AES-128 scheme |
+| Paillier cryptosystem | [`Pallier_CyrptoSystem.ipynb`](algorithms/Pallier_CyrptoSystem.ipynb) | Paillier + AES-128 scheme, and the secret-sum polls |
+| Affine cipher | [`Affine_encryption.cpp`](algorithms/Affine_encryption.cpp) | Affine scheme (one-to-one chats, text only), which Eve breaks by brute force |
+| Hill cipher | [`Hill_Cipher _algorithm.py`](algorithms/Hill_Cipher%20_algorithm.py) | Hill scheme (one-to-one chats, text only) |
+| Big-number arithmetic on strings | [`String_Functions_Snippet.cpp`](algorithms/String_Functions_Snippet.cpp) | The BigInt helpers in `static/js/crypto/bigint.js` |
 
 ## Running them
 
