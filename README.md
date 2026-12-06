@@ -62,6 +62,7 @@ Options:
 | `--no-eve` | Turn off the `/eve` console |
 | `--eve-remote` | Let other devices open `/eve` too (by default only the server's machine can) |
 | `--allow-host NAME` | Accept another host name, such as `mypc.lan`. IP addresses, `localhost` and this computer's name always work; other names are refused to stop DNS rebinding |
+| `--trust-proxy [HOPS]` | Running behind HOPS reverse proxies (default 1), as on Render: take each visitor's address from `X-Forwarded-For`. Never use it when clients connect directly |
 
 ### On your Wi-Fi, over HTTPS
 
@@ -108,6 +109,20 @@ blocks Python unless you allow it on public networks. For a home network, set th
 Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private
 New-NetFirewallRule -DisplayName "Encrypting Equations Messenger" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8000 -RemoteAddress LocalSubnet -Profile Private
 ```
+
+### Put it online (Render)
+
+The repository includes a [Render](https://render.com) Blueprint, `render.yaml`. To run your own
+copy on Render's free plan:
+
+1. Sign in at render.com and connect your GitHub account.
+2. Choose **New** → **Blueprint**, pick this repository and apply.
+
+Render serves the app over HTTPS at `https://<service-name>.onrender.com`, so devices need no
+certificate setup. Render passes the port and public name to the server, which runs with
+`--trust-proxy` (visitor addresses come from Render's proxy) and `--eve-remote` (`/eve` is public, as
+a demo). Free services sleep after 15 idle minutes; the next visit takes about a minute, and accounts
+and messages are wiped. See [SECURITY.md](SECURITY.md#7-on-a-public-host-behind-a-proxy-render).
 
 Requirements: Python 3.9 or newer. Node 18 or newer, only for the tests.
 
@@ -294,9 +309,9 @@ node tests/crypto.test.mjs
 python tests/security_test.py
 ```
 
-The second command attacks a throw-away copy of the server, as an outsider would: 83 checks for
-eavesdropping, man-in-the-middle, malicious websites, password guessing, nosy users and denial of
-service. [SECURITY.md](SECURITY.md) has the threat model, what each check means, and how to test with
+The second command attacks a throw-away copy of the server, as an outsider would: 89 checks for
+eavesdropping, man-in-the-middle, malicious websites, password guessing, nosy users, denial of
+service and the hosted (Render) setup. [SECURITY.md](SECURITY.md) has the threat model, what each check means, and how to test with
 Wireshark, nmap or OWASP ZAP.
 
 49 tests cover the crypto modules, the message protocol and the attacks. Where possible they check
@@ -348,6 +363,7 @@ static/js/crypto/
 tests/crypto.test.mjs      crypto and protocol tests
 tests/security_test.py     attack suite against a throw-away server
 SECURITY.md                threat model, defences, how to test, what is not protected
+render.yaml                Render Blueprint for the online demo
 original-project/
   algorithms/              the original templates (C, C++, Python, notebooks)
   report/                  the project's end-term report (PDF)

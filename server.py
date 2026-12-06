@@ -898,6 +898,7 @@ class Handler(BaseHTTPRequestHandler):
     hub = None
     ca_cert = None  # path of the local certificate authority, offered at /ca.crt when serving HTTPS
     allowed_hosts = set()  # host names, besides IP addresses and localhost, this server answers to
+    proxy_hops = 0  # --trust-proxy: how many proxies in front of us append to X-Forwarded-For
     server_version = "EEMessenger"  # no version numbers for attackers to match against
     sys_version = ""
     body_read = False
@@ -907,7 +908,23 @@ class Handler(BaseHTTPRequestHandler):
     timeout = REQUEST_TIMEOUT  # applied to the socket by BaseHTTPRequestHandler.setup()
 
     def _ip(self):
+        """The client's address. Behind a proxy (--trust-proxy N) every connection comes from the proxy, so
+        take the address the proxy recorded instead. Proxies append to X-Forwarded-For and a client can put
+        anything at the start of it, so count N entries from the right: those are the ones our own proxies
+        added."""
+        hops = self.proxy_hops
+        headers = getattr(self, "headers", None)
+        if hops and headers is not None:
+            chain = [p.strip() for p in (headers.get("X-Forwarded-For") or "").split(",") if p.strip()]
+            if len(chain) >= hops:
+                try:
+                    return str(ipaddress.ip_address(chain[-hops]))
+                except ValueError:
+                    pass
         return self.client_address[0]
+
+    def address_string(self):  # what the access log shows
+        return self._ip()
 
     def _eve_allowed(self):
         if not self.hub.eve_enabled:
@@ -1092,7 +1109,8 @@ class Handler(BaseHTTPRequestHandler):
         qs = parse_qs(url.query)
         hub = self.hub
         try:
-            self._check_host()
+            if p != "/api/health":  # the host's health checker may use an internal name; the answer reveals nothing
+                self._check_host()
             if p in ("/", "/index.html"):
                 return self._static("index.html")
             if p in ("/eve", "/eve.html"):
@@ -1327,6 +1345,7 @@ class GuardedServer(ThreadingHTTPServer):
 
     daemon_threads = True
     request_queue_size = 128  # the default backlog of 5 refuses connections in an ordinary burst
+    max_per_ip = MAX_CONNECTIONS_PER_IP
 
     def __init__(self, address, handler):
         super().__init__(address, handler)
@@ -1336,7 +1355,7 @@ class GuardedServer(ThreadingHTTPServer):
     def process_request(self, request, client_address):
         ip = client_address[0]
         with self.conn_lock:
-            if self.conns.get(ip, 0) >= MAX_CONNECTIONS_PER_IP:
+            if self.conns.get(ip, 0) >= self.max_per_ip:
                 self.shutdown_request(request)
                 return
             self.conns[ip] = self.conns.get(ip, 0) + 1
@@ -1402,7 +1421,8 @@ def main():
     global REQUEST_TIMEOUT
     ap = argparse.ArgumentParser(description="Encrypting Equations Messenger server")
     ap.add_argument("--host", default="127.0.0.1", help="interface to listen on (0.0.0.0 for your whole network)")
-    ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8000),
+                    help="port to listen on (default: $PORT if set, else 8000)")
     ap.add_argument("--db", default=os.path.join(ROOT, "data", "messenger.db"), help="SQLite database file")
     ap.add_argument("--reset", action="store_true", help="delete all accounts and messages before starting")
     ap.add_argument("--no-eve", action="store_true", help="disable the /eve eavesdropper console")
@@ -1410,6 +1430,9 @@ def main():
                     help="let other devices open /eve too (by default only this machine can)")
     ap.add_argument("--allow-host", action="append", default=[], metavar="NAME",
                     help="another host name this server may be reached by (IP addresses and localhost always work)")
+    ap.add_argument("--trust-proxy", type=int, nargs="?", const=1, default=0, metavar="HOPS",
+                    help="running behind HOPS reverse proxies (default 1), e.g. on Render: take the client's "
+                         "address from X-Forwarded-For. Never use this when clients connect directly")
     ap.add_argument("--request-timeout", type=float, default=REQUEST_TIMEOUT, help=argparse.SUPPRESS)
     ap.add_argument("--https", action="store_true",
                     help="serve over HTTPS with a certificate made for this machine (needs the openssl command)")
@@ -1424,6 +1447,9 @@ def main():
     Handler.hub = Hub(args.db, eve_enabled=not args.no_eve, eve_remote=args.eve_remote)
     me = socket.gethostname().lower()
     Handler.allowed_hosts = {me, me + ".local", args.host.lower(), *(h.lower() for h in args.allow_host)}
+    if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):  # set by Render: the service's public onrender.com name
+        Handler.allowed_hosts.add(os.environ["RENDER_EXTERNAL_HOSTNAME"].lower())
+    Handler.proxy_hops = args.trust_proxy
     everywhere = args.host in ("0.0.0.0", "")
     lan = lan_address() if everywhere else None
     shown = "127.0.0.1" if everywhere else args.host
@@ -1442,7 +1468,13 @@ def main():
         scheme = "https"
     else:
         httpd = GuardedServer((args.host, args.port), Handler)
+    if args.trust_proxy:
+        httpd.max_per_ip = 100_000  # every connection comes from the proxy; limiting clients is its job
     print(f"Encrypting Equations Messenger:  {scheme}://{shown}:{args.port}")
+    if os.environ.get("RENDER_EXTERNAL_URL"):
+        print(f"Public address:                  {os.environ['RENDER_EXTERNAL_URL']}")
+    if args.trust_proxy:
+        print(f"Behind {args.trust_proxy} proxy hop(s): client addresses come from X-Forwarded-For")
     if not args.no_eve:
         print(f"Eavesdropper console:            {scheme}://{shown}:{args.port}/eve"
               + ("" if args.eve_remote else " (this machine only)"))

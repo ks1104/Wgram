@@ -8,12 +8,14 @@ certificate authority, so your real accounts, messages and certificate are never
 openssl command, like --https does. Takes about a minute; prints one line per attack and exits 1 if
 any attack got through.
 
-Attackers covered (see SECURITY.md for the full threat model):
+Sections (see SECURITY.md for the full threat model):
   1. someone on the same Wi-Fi, listening or sitting in the middle of the connection
   2. a malicious website open in another tab of the victim's browser
-  3. someone guessing passwords or stealing sessions
+  3. stealing passwords and sessions
   4. a signed-up user poking at chats they are not in
   5. anyone trying to knock the server over
+  6. guessing passwords (last on the main server, since it locks this address out)
+  7. the same attacks' weak spot when hosted: the server behind a proxy, as deployed on Render
 """
 import hashlib
 import http.client
@@ -712,7 +714,71 @@ def password_guessing(t):
           and registrations - 1 <= S.LIMITS["register-ip"][0], (s, registrations))
 
 
-SECTIONS = [wifi_attacker, malicious_website, account_theft, nosy_member, denial_of_service, password_guessing]
+def behind_proxy(t):
+    """The public deployment: plain HTTP behind a hosting proxy (Render), started as in render.yaml."""
+    heading("7. Behind a hosting proxy, as deployed on Render")
+    port, public = PORT + 3, "demo-messenger.onrender.com"
+    env = dict(os.environ, RENDER_EXTERNAL_HOSTNAME=public, PORT=str(port))
+    proc = subprocess.Popen([sys.executable, "-u", SERVER, "--host", "127.0.0.1", "--trust-proxy", "--eve-remote",
+                             "--db", os.path.join(TMP, "proxy.db"), "--request-timeout", str(TIMEOUT)],
+                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def call(method, path, headers=None, body=None):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            conn.request(method, path, body=json.dumps(body).encode() if body is not None else None,
+                         headers={"Host": public, "Content-Type": "application/json", **(headers or {})})
+            r = conn.getresponse()
+            r.read()
+            return r.status
+        finally:
+            conn.close()
+
+    try:
+        for _ in range(100):
+            try:
+                if call("GET", "/api/health") == 200:
+                    break
+            except OSError:
+                time.sleep(0.1)
+        check(f"answers on its public name ({public})", call("GET", "/") == 200)
+        check("still refuses other host names (DNS rebinding)", call("GET", "/", {"Host": "evil.example"}) == 421)
+        check("the platform's health check works under an internal name",
+              call("GET", "/api/health", {"Host": "srv-internal:10000"}) == 200)
+
+        # Every request arrives from the proxy, so limits must follow the address the proxy recorded:
+        # the last X-Forwarded-For entry. An attacker can write anything in front of it.
+        limit, s, n = S.LIMITS["register-ip"][0], None, 0
+        bundle = {"v": 1, "rsa": {}, "rabin": {}, "paillier": {"n": format(N_, "x")}, "dh": {}, "ecdh": {}, "eceg": {}}
+
+        def signup(real_ip):
+            spoof = ".".join(str(secrets.randbelow(250) + 1) for _ in range(4))
+            return call("POST", "/api/register", {"X-Forwarded-For": f"{spoof}, {real_ip}"},
+                        {"username": "p" + secrets.token_hex(4), "salt": "aa" * 16, "iterations": 300000,
+                         "auth_key": secrets.token_hex(32), "bundle": bundle, "fingerprint": "fp", "vault": VAULT})
+
+        for n in range(1, limit + 3):
+            s = signup("198.51.100.7")
+            if s == 429:
+                break
+        check(f"limits follow the real visitor: a faked X-Forwarded-For start did not help, cut off after {n - 1} sign-ups",
+              s == 429 and n - 1 <= limit, (s, n))
+        check("... while another visitor behind the same proxy is unaffected", signup("198.51.100.8") == 200)
+
+        held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(S.MAX_CONNECTIONS_PER_IP + 10)]
+        ok = call("GET", "/api/health") == 200
+        for c in held:
+            c.close()
+        check(f"{S.MAX_CONNECTIONS_PER_IP + 10} open connections from the proxy's one address are not refused", ok)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+SECTIONS = [wifi_attacker, malicious_website, account_theft, nosy_member, denial_of_service, password_guessing, behind_proxy]
 
 
 if __name__ == "__main__":

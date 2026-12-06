@@ -22,7 +22,7 @@ would, and prints one line per attack:
   ok    cannot read a private chat's messages
   ok    cannot download a private chat's photo
   ...
-83 attacks and checks, 83 blocked or passed, 0 failed
+89 attacks and checks, 89 blocked or passed, 0 failed
 ```
 
 It needs the `openssl` command, like `--https` does, and takes about a minute. It exits with 1 if any
@@ -35,7 +35,8 @@ The suite tells the two versions apart:
 
 - The version from before the review fails **18 checks**. Its denial-of-service section also stops
   partway: a deeply nested JSON body drops the connection.
-- The current version passes all **83**.
+- The current version passes all **89**, including six checks added later for the hosted (Render)
+  setup.
 
 What the suite cannot do from one computer:
 
@@ -143,6 +144,25 @@ or compromised server cannot read messages in the strong schemes. It can still d
 - **Hand a user a false public key.** Comparing security codes in the chat info detects that.
 - **Serve different JavaScript.** Every web-based messenger has this weakness.
 - **Forge senders in some schemes.** See below.
+
+### 7. On a public host, behind a proxy (Render)
+
+On Render (`render.yaml`), Render's proxy serves HTTPS with a real certificate and forwards each
+request to the app over plain HTTP. That changes four things:
+
+| Concern | What the server does | Tested |
+|---|---|---|
+| Every connection now comes from the proxy, so per-address limits would treat all visitors as one | With `--trust-proxy`, the client's address comes from `X-Forwarded-For`. Render appends to that header rather than replacing it, so a visitor can write anything at its start. The server counts entries from the right (one per proxy hop) and never trusts the first one | yes |
+| The per-address connection cap would cap the proxy itself | Lifted behind a proxy. Holding back connection floods is then the proxy's job | yes |
+| The DNS-rebinding check would refuse the public name | Render's `RENDER_EXTERNAL_HOSTNAME` is accepted automatically. `--allow-host` adds a custom domain | yes |
+| Render's health checker may use an internal host name | `/api/health` skips the host check. It reveals nothing | yes |
+
+Never use `--trust-proxy` when clients connect directly: anyone could then choose their own address.
+
+On the public demo, `/eve` is open on purpose (`--eve-remote`): showing what the server sees is the
+point of the project. Anyone can watch who talks to whom and when. Don't use a password there that
+you use anywhere else. Free Render services sleep after 15 idle minutes and lose their database when
+they do.
 
 ## What the review found and fixed
 

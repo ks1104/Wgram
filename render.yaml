@@ -1,0 +1,16 @@
+# Render Blueprint: runs the messenger as a free Render web service.
+# Render serves HTTPS and forwards each request to the app over plain HTTP, adding the visitor's
+# address to X-Forwarded-For (hence --trust-proxy). The port comes from $PORT and the public host
+# name from $RENDER_EXTERNAL_HOSTNAME, both set by Render.
+#
+# This is a public demo, so /eve is open to visitors (--eve-remote): it shows what the server sees.
+# Free services sleep after 15 idle minutes and lose their database when they do.
+services:
+  - type: web
+    name: encrypting-equations-messenger
+    runtime: python
+    plan: free
+    buildCommand: python --version
+    startCommand: python -u server.py --host 0.0.0.0 --trust-proxy --eve-remote
+    healthCheckPath: /api/health
+    autoDeploy: true
