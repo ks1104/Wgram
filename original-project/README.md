@@ -6,7 +6,9 @@ algorithm in the browser, in [`static/js/crypto/`](../static/js/crypto). The rep
 [README](../README.md#changes-from-the-project-templates) lists what changed and the bugs found in
 the templates.
 
-The files are the originals, unchanged.
+The files are the originals, unchanged. The project's own repository is
+[Bing-Chilling-07/SciMathSoc-Encrypting-Eqns](https://github.com/Bing-Chilling-07/SciMathSoc-Encrypting-Eqns)
+(fork: [ks1104/SciMathSoc-Encrypting-Eqns](https://github.com/ks1104/SciMathSoc-Encrypting-Eqns)).
 
 ## End-term report
 

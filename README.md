@@ -1,7 +1,9 @@
 # Encrypting Equations Messenger
 
 A WhatsApp/Telegram-style messenger built on the algorithms from the SciMathSoc **Encrypting
-Equations** project (IIT Kanpur). It has accounts, one-to-one and group chats, photos, files, ticks
+Equations** project (IIT Kanpur;
+[group repository](https://github.com/Bing-Chilling-07/SciMathSoc-Encrypting-Eqns), and
+[fork](https://github.com/ks1104/SciMathSoc-Encrypting-Eqns)). It has accounts, one-to-one and group chats, photos, files, ticks
 and typing indicators. Every message is encrypted in the browser with RSA, Rabin, Paillier,
 Diffie–Hellman, ECDH, EC-ElGamal and AES-128, all implemented from scratch. The server stores only
 ciphertext.
@@ -29,8 +31,14 @@ ciphertext.
 ## Run it
 
 ```
+git clone https://github.com/ks1104/encrypting-equations-messenger.git
+cd encrypting-equations-messenger
 python server.py
 ```
+
+Or download the code as a ZIP from
+[github.com/ks1104/encrypting-equations-messenger](https://github.com/ks1104/encrypting-equations-messenger)
+(*Code* → *Download ZIP*).
 
 1. Open **http://127.0.0.1:8000** and create an account.
    - Your browser generates RSA, Rabin, Paillier, Diffie–Hellman and elliptic-curve keys. This takes
