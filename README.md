@@ -37,13 +37,13 @@ anywhere else.
 ## Run it
 
 ```
-git clone https://github.com/ks1104/encrypting-equations-messenger.git
-cd encrypting-equations-messenger
+git clone https://github.com/ks1104/Wgram.git
+cd Wgram
 python server.py
 ```
 
 Or download the code as a ZIP from
-[github.com/ks1104/encrypting-equations-messenger](https://github.com/ks1104/encrypting-equations-messenger)
+[github.com/ks1104/Wgram](https://github.com/ks1104/Wgram)
 (*Code* → *Download ZIP*).
 
 1. Open **http://127.0.0.1:8000** and create an account.
