@@ -1,0 +1,69 @@
+/* eve.css — the eavesdropper console. Builds on app.css (variables, buttons, traces). */
+
+body.eve { --eve: #c0392b; --eve-soft: color-mix(in srgb, #c0392b 14%, transparent); display: flex; flex-direction: column; height: 100%; }
+
+.eve-bar { display: flex; align-items: center; gap: 14px; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--border); flex: none; flex-wrap: wrap; }
+.eve-mark { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: var(--eve); color: #fff; flex: none; }
+.eve-title { flex: 1; min-width: 260px; }
+.eve-title h1 { font-size: 18px; }
+.eve-conn { font-size: 12.5px; padding: 3px 10px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
+.eve-conn.live { background: var(--accent-soft); color: var(--accent); }
+
+.eve-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr); }
+.eve-grid.with-detail { grid-template-columns: 300px minmax(0, 1fr) minmax(380px, 34%); }
+
+.eve-side { overflow-y: auto; background: var(--panel-2); border-right: 1px solid var(--border); }
+.eve-side .panel-sec { margin-bottom: 6px; }
+.stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stat { padding: 8px 10px; border-radius: 8px; background: var(--panel-2); }
+.stat strong { display: block; font-size: 20px; font-weight: 600; }
+.stat span { font-size: 12px; color: var(--muted); }
+.scheme-count { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.eve-user { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.eve-user .avatar { --size: 34px; }
+.eve-user-text { min-width: 0; display: grid; }
+.eve-user-text .mono { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eve-chat { display: grid; gap: 2px; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); text-align: left; }
+.eve-chat.active { border-color: var(--eve); box-shadow: 0 0 0 2px var(--eve-soft); }
+.eve-chat-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.eve-chat-top strong { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.eve-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
+.eve-filters { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--border); flex-wrap: wrap; flex: none; }
+.filter { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); font-size: 13px; }
+.filter.active { background: var(--text); color: var(--panel); border-color: var(--text); }
+.eve-table-wrap { flex: 1; min-height: 0; overflow: auto; }
+
+.traffic { width: 100%; border-collapse: collapse; font-size: 13px; }
+.traffic th { position: sticky; top: 0; z-index: 1; padding: 8px 10px; background: var(--panel-2); color: var(--muted); font-weight: 500; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.traffic td { padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.traffic tbody tr { cursor: pointer; }
+.traffic tbody tr:hover { background: var(--panel-2); }
+.traffic tbody tr.selected { background: var(--eve-soft); }
+.traffic tr.sys td { color: var(--muted); }
+.traffic td.num, .traffic td.time, .traffic td.size { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.traffic td.chat { max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.verdict { display: flex; align-items: flex-start; gap: 6px; min-width: 220px; }
+.verdict .icon { margin-top: 2px; }
+.verdict.locked { color: var(--muted); }
+.verdict.broken { color: var(--danger); font-weight: 500; }
+.verdict.broken .plain { color: var(--text); font-weight: 400; overflow-wrap: anywhere; }
+.verdict.sys { color: var(--warn); }
+.verdict .preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+.eve-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel-2); border-left: 1px solid var(--border); }
+.meta-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; font-size: 13px; }
+.meta-list dt { color: var(--muted); }
+.meta-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.reason { padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); color: var(--text); font-size: 13.5px; }
+.reason.fail { background: var(--warn-soft); }
+.recovered { padding: 10px 12px; border-radius: 8px; background: var(--danger-soft); display: grid; gap: 8px; }
+.recovered .plain { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
+.recovered img { max-width: 100%; border-radius: 6px; display: block; }
+.vote-list { display: grid; gap: 8px; }
+
+@media (max-width: 1100px) {
+  .eve-grid, .eve-grid.with-detail { grid-template-columns: minmax(0, 1fr); }
+  .eve-side { display: none; }
+  .eve-detail { position: fixed; inset: 0; z-index: 30; }
+}

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0f8a74">
+  <meta name="color-scheme" content="light dark">
+  <title>Encrypting Equations</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f8a74'/%3E%3Cpath d='M22 29v-5a10 10 0 0 1 20 0v5' fill='none' stroke='white' stroke-width='5' stroke-linecap='round'/%3E%3Crect x='16' y='29' width='32' height='22' rx='5' fill='white'/%3E%3C/svg%3E">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script type="module" src="/static/js/app.js"></script>
+</head>
+<body>
+  <div id="boot" class="boot" role="status"><span class="spinner"></span><p>Connecting…</p></div>
+  <main id="auth" class="auth" hidden></main>
+  <div id="app" class="app" hidden>
+    <aside id="sidebar" class="sidebar" aria-label="Chats"></aside>
+    <section id="main" class="main" aria-label="Conversation"></section>
+    <aside id="drawer" class="drawer" aria-label="Details" hidden></aside>
+  </div>
+  <noscript>This messenger encrypts everything in your browser, so it needs JavaScript.</noscript>
+</body>
+</html>

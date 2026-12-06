@@ -1,0 +1,9 @@
+{
+  "name": "Encrypting Equations Messenger",
+  "short_name": "EE Messenger",
+  "description": "End-to-end encrypted messaging built on RSA, Rabin, Paillier, Diffie–Hellman, ECDH, EC-ElGamal and AES-128.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111b21",
+  "theme_color": "#0f8a74"
+}
