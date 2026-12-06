@@ -242,6 +242,10 @@ That metadata is the honest cost of a central server. The contents are a differe
 
 ## Changes from the project templates
 
+The original templates (14 C, C++, Python and notebook files) and the project's end-term report are
+packaged, unchanged, in
+[`original-project/encrypting-equations-templates-and-report.zip`](original-project/encrypting-equations-templates-and-report.zip).
+
 | Template | What changed in the app, and why |
 |---|---|
 | `AES_128bit_encryption.ipynb` | The notebook fills the State row by row, so its ShiftRows and MixColumns act on the transpose of the FIPS-197 State. It decrypts its own output, but does not match the standard: key `2b7e1516…` with plaintext `3243f6a8…` gives `b822fe47…` instead of `3925841d…`. The app uses the column-major State and matches FIPS-197. The notebook also used ECB, which leaks repeated blocks; the app uses CBC with a random IV plus an HMAC. A table-based fast path (checked against the step-by-step version and OpenSSL) handles photos and files; the step-by-step version produces the round viewer. |
@@ -335,6 +339,7 @@ static/js/crypto/
 tests/crypto.test.mjs      crypto and protocol tests
 tests/security_test.py     attack suite against a throw-away server
 SECURITY.md                threat model, defences, how to test, what is not protected
+original-project/          the original algorithm templates and end-term report (zip)
 ```
 
 ## Limitations
