@@ -17,7 +17,7 @@ import {
 } from './store.js';
 
 const $ = (id) => document.getElementById(id);
-const APP = 'Encrypting Equations';
+const APP = 'Wgram';
 const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
 const view = { rows: new Map() };
 const drafts = new Map();

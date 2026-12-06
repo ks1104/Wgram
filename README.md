@@ -1,6 +1,6 @@
-# Encrypting Equations Messenger
+# Wgram
 
-A WhatsApp/Telegram-style messenger built on the algorithms from the SciMathSoc **Encrypting
+Wgram is a WhatsApp/Telegram-style messenger built on the algorithms from the SciMathSoc **Encrypting
 Equations** project (IIT Kanpur;
 [group repository](https://github.com/Bing-Chilling-07/SciMathSoc-Encrypting-Eqns), and
 [fork](https://github.com/ks1104/SciMathSoc-Encrypting-Eqns)). It has accounts, one-to-one and group chats, photos, files, ticks

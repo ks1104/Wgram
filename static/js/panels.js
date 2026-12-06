@@ -503,7 +503,7 @@ function settings(side) {
   sideHead(side, 'Profile and settings');
   const me = state.me;
   const name = el('input', { value: me.display_name, maxlength: 40, 'aria-label': 'Your name' });
-  const about = el('input', { value: me.about || '', maxlength: 140, placeholder: 'Hey there! I am using Encrypting Equations.', 'aria-label': 'About' });
+  const about = el('input', { value: me.about || '', maxlength: 140, placeholder: 'Hey there! I am using Wgram.', 'aria-label': 'About' });
   const save = async (field, input) => {
     try { await Net.post('/api/profile', { [field]: input.value.trim() }); toast('Saved'); } catch (err) { toast(err.message, 'error'); }
   };
@@ -549,5 +549,5 @@ function settings(side) {
       el('p', { class: 'muted small' }, 'The eavesdropper console shows everything stored on this server, ciphertext only, and breaks the weak demo schemes live.'),
       el('a', { class: 'btn full', href: '/eve', target: '_blank', rel: 'noopener' }, icon('eye', { size: 18 }), 'Open the Eve console')) : null,
     el('section', { class: 'panel-sec' }, el('button', { class: 'btn danger full', on: { click: () => hooks.signOut() } }, icon('logout', { size: 18 }), 'Log out')),
-    el('p', { class: 'muted small side-about' }, 'Encrypting Equations Messenger · SciMathSoc, IIT Kanpur. RSA, Rabin, Paillier, Diffie–Hellman, ECDH, EC-ElGamal, AES-128, Affine and Hill, implemented from scratch.')));
+    el('p', { class: 'muted small side-about' }, 'Wgram · built on the SciMathSoc Encrypting Equations project, IIT Kanpur. RSA, Rabin, Paillier, Diffie–Hellman, ECDH, EC-ElGamal, AES-128, Affine and Hill, implemented from scratch.')));
 }

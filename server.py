@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Encrypting Equations Messenger: server.
+Wgram (Encrypting Equations Messenger): server.
 
 A messaging server in the style of WhatsApp or Telegram, with one rule: it never sees a message.
 Everything is encrypted in the sender's browser (static/js/crypto/) and decrypted in the
@@ -1430,7 +1430,7 @@ def lan_address():
 
 def main():
     global REQUEST_TIMEOUT
-    ap = argparse.ArgumentParser(description="Encrypting Equations Messenger server")
+    ap = argparse.ArgumentParser(description="Wgram server")
     ap.add_argument("--host", default="127.0.0.1", help="interface to listen on (0.0.0.0 for your whole network)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8000),
                     help="port to listen on (default: $PORT if set, else 8000)")
@@ -1481,7 +1481,7 @@ def main():
         httpd = GuardedServer((args.host, args.port), Handler)
     if args.trust_proxy:
         httpd.max_per_ip = 100_000  # every connection comes from the proxy; limiting clients is its job
-    print(f"Encrypting Equations Messenger:  {scheme}://{shown}:{args.port}")
+    print(f"Wgram:  {scheme}://{shown}:{args.port}")
     if os.environ.get("RENDER_EXTERNAL_URL"):
         print(f"Public address:                  {os.environ['RENDER_EXTERNAL_URL']}")
     if args.trust_proxy:
