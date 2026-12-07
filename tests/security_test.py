@@ -948,8 +948,203 @@ def signup_details(t):
           next((ln for ln in text.splitlines() if "Error" in ln), ""))
 
 
+def google_signin(t):
+    """Sign in with Google, against a stand-in for Google run by this test: its own RSA key, token
+    endpoint and key list, made to send each kind of bad answer a real attacker could arrange."""
+    heading("9. Sign in with Google (against a stand-in for Google)")
+    import base64
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import parse_qs as qs_parse, urlparse as url_parse
+
+    def b64(data):
+        return base64.urlsafe_b64encode(data if isinstance(data, bytes) else json.dumps(data).encode()).rstrip(b"=").decode()
+
+    def prime(bits):
+        small = [p for p in range(3, 2000, 2) if all(p % q for q in range(3, int(p ** 0.5) + 1, 2))]
+        while True:
+            p = secrets.randbits(bits) | (1 << (bits - 1)) | 1
+            if any(p % q == 0 for q in small):
+                continue
+            d, r = p - 1, 0
+            while d % 2 == 0:
+                d, r = d // 2, r + 1
+            for _ in range(20):  # Miller-Rabin
+                x = pow(secrets.randbelow(p - 3) + 2, d, p)
+                if x in (1, p - 1):
+                    continue
+                for _ in range(r - 1):
+                    x = pow(x, 2, p)
+                    if x == p - 1:
+                        break
+                else:
+                    break
+            else:
+                return p
+
+    p_, q_ = prime(1024), prime(1024)
+    n, e = p_ * q_, 65537
+    d = pow(e, -1, (p_ - 1) * (q_ - 1))
+    client_id, client_secret = "test-client.apps.googleusercontent.com", secrets.token_urlsafe(16)
+
+    def jwt(claims, kid="k1", alg="RS256", bad_sig=False):
+        head = b64({"alg": alg, "kid": kid, "typ": "JWT"})
+        body = b64(claims)
+        k = (n.bit_length() + 7) // 8
+        digest = S.SHA256_DIGEST_INFO + hashlib.sha256(f"{head}.{body}".encode()).digest()
+        sig = pow(int.from_bytes(b"\x00\x01" + b"\xff" * (k - len(digest) - 3) + b"\x00" + digest, "big"), d, n).to_bytes(k, "big")
+        if bad_sig:
+            sig = sig[:-1] + bytes([sig[-1] ^ 1])
+        return f"{head}.{body}.{b64(sig)}"
+
+    fake = types.SimpleNamespace(codes={}, token_calls=0)
+
+    class FakeGoogle(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, status, obj):
+            data = json.dumps(obj).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self.reply(200, {"keys": [{"kty": "RSA", "alg": "RS256", "use": "sig", "kid": "k1",
+                                       "n": b64(n.to_bytes(256, "big")), "e": b64(e.to_bytes(3, "big"))}]})
+
+        def do_POST(self):
+            fake.token_calls += 1
+            form = {k: v[0] for k, v in qs_parse(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
+            flow = fake.codes.pop(form.get("code"), None)  # a code works once
+            ok = (flow and form.get("client_id") == client_id and form.get("client_secret") == client_secret
+                  and form.get("grant_type") == "authorization_code" and form.get("redirect_uri") == flow["redirect_uri"]
+                  and b64(hashlib.sha256(form.get("code_verifier", "").encode()).digest()) == flow["challenge"])
+            if not ok:
+                return self.reply(400, {"error": "invalid_grant"})
+            now_s = int(time.time())
+            claims = {"iss": "https://accounts.google.com", "aud": client_id, "sub": "1" + secrets.token_hex(8),
+                      "email": flow["email"], "email_verified": True, "nonce": flow["nonce"], "iat": now_s, "exp": now_s + 3600}
+            claims.update(flow["claims"])
+            self.reply(200, {"id_token": jwt(claims, **flow["jwt"]), "token_type": "Bearer"})
+
+    gport, port = PORT + 7, PORT + 6
+    google = ThreadingHTTPServer(("127.0.0.1", gport), FakeGoogle)
+    threading.Thread(target=google.serve_forever, daemon=True).start()
+    env = dict(os.environ, GOOGLE_CLIENT_ID=client_id, GOOGLE_CLIENT_SECRET=client_secret,
+               WGRAM_GOOGLE_AUTH_URL=f"http://127.0.0.1:{gport}/auth", WGRAM_GOOGLE_TOKEN_URL=f"http://127.0.0.1:{gport}/token",
+               WGRAM_GOOGLE_JWKS_URL=f"http://127.0.0.1:{gport}/certs")
+    log_path = os.path.join(TMP, "google.log")
+    with open(log_path, "wb") as log:
+        proc = subprocess.Popen([sys.executable, "-u", SERVER, "--host", "127.0.0.1", "--port", str(port),
+                                 "--db", os.path.join(TMP, "google.db"), "--request-timeout", str(TIMEOUT)],
+                                env=env, stdout=log, stderr=subprocess.STDOUT)
+
+    def call(method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+        try:
+            conn.request(method, path, body=json.dumps(body).encode() if body is not None else None,
+                         headers={"Content-Type": "application/json", **(headers or {})})
+            r = conn.getresponse()
+            out = r.read()
+            try:
+                out = json.loads(out)
+            except ValueError:
+                pass
+            return r.status, {k.lower(): v for k, v in r.getheaders()}, out
+        finally:
+            conn.close()
+
+    def round_trip(email="Ada.Lovelace@gmail.com", send_cookie=True, state=None, claims=None, jwt_args=None):
+        """Start at Wgram, play Google's part, come back. Returns (ticket, error, start headers, auth params, code)."""
+        s, h, _ = call("GET", "/auth/google/start")
+        params = {k: v[0] for k, v in qs_parse(url_parse(h.get("location", "")).query).items()}
+        code = secrets.token_urlsafe(12)
+        fake.codes[code] = {"nonce": params.get("nonce"), "challenge": params.get("code_challenge"),
+                            "redirect_uri": params.get("redirect_uri"), "email": email,
+                            "claims": claims or {}, "jwt": jwt_args or {}}
+        cookie = {"Cookie": h.get("set-cookie", "").split(";")[0]} if send_cookie else {}
+        s, back, _ = call("GET", f"/auth/google/callback?code={code}&state={state or params.get('state')}", headers=cookie)
+        frag = {k: v[0] for k, v in qs_parse(url_parse(back.get("location", "")).fragment).items()}
+        return frag.get("google"), frag.get("google-error"), h, params, code, cookie
+
+    def signup(username, **fields):
+        body = {"username": username, "display_name": username.title(), "age": 21, "salt": "aa" * 16, "iterations": 300000,
+                "auth_key": secrets.token_hex(32), "fingerprint": "fp-" + username, "vault": VAULT,
+                "bundle": {"v": 1, "rsa": {}, "rabin": {}, "paillier": {"n": format(N_, "x")}, "dh": {}, "ecdh": {}, "eceg": {}}, **fields}
+        s, _, r = call("POST", "/api/register", body)
+        return s, r
+
+    try:
+        for _ in range(100):
+            try:
+                if call("GET", "/api/health")[0] == 200:
+                    break
+            except OSError:
+                time.sleep(0.1)
+        check("the server says Sign in with Google is on", call("GET", "/api/health")[2].get("google") is True)
+
+        ticket, err, h, params, code, cookie = round_trip()
+        cookie_attrs = h.get("set-cookie", "")
+        check("sends the browser to Google with state, nonce, PKCE (S256), scope 'openid email' and its callback address",
+              h.get("location", "").startswith(f"http://127.0.0.1:{gport}/auth?") and params.get("client_id") == client_id
+              and params.get("code_challenge_method") == "S256" and len(params.get("state", "")) >= 32
+              and len(params.get("nonce", "")) >= 32 and params.get("scope") == "openid email"
+              and params.get("redirect_uri") == f"http://127.0.0.1:{port}/auth/google/callback", params)
+        check("... and ties the answer to this browser with an HttpOnly, SameSite=Lax cookie",
+              all(a in cookie_attrs for a in ("HttpOnly", "SameSite=Lax", "Path=/auth/google")), cookie_attrs)
+        check("a genuine answer from Google comes back as a ticket for the sign-up form", bool(ticket) and not err, err)
+        s, r = signup("ada", google_ticket=ticket, phone="+91 98765 43210")
+        mine = r.get("user", {}).get("private", {}) if isinstance(r, dict) else {}
+        check("the ticket creates the account, with the Gmail marked as confirmed by Google",
+              s == 200 and mine.get("contact", {}).get("email") == "a•••e@gmail.com" and mine["contact"].get("google") is True, (s, r))
+
+        ticket2, _, _, _, _, _ = round_trip(email="adalovelace+second@googlemail.com")
+        s, r = signup("ada2", google_ticket=ticket2)
+        check("a second account for the same Google address, spelt differently, is refused", s == 409, (s, r))
+        s, r = signup("typed", email="someone@gmail.com")
+        check("a typed Gmail address is not enough once Google is on", s == 400, (s, r))
+        _, mac = ticket.split(".")
+        forged = b64({"email": "victim@gmail.com", "exp": time.time() + 900}) + "." + mac
+        s, r = signup("forger", google_ticket=forged)
+        check("a forged ticket (another address, same signature) is refused", s == 400, (s, r))
+
+        before = fake.token_calls
+        _, err, *_ = round_trip(send_cookie=False)
+        check("an answer arriving in a browser that did not start the sign-in is refused, before asking Google",
+              err and fake.token_calls == before, err)
+        before = fake.token_calls
+        _, err, *_ = round_trip(state="x" * 32)
+        check("an answer with the wrong state is refused, before asking Google", err and fake.token_calls == before, err)
+
+        for label, kw in [("a token with a broken signature", {"jwt_args": {"bad_sig": True}}),
+                          ("a token signed with a key Google does not publish", {"jwt_args": {"kid": "k9"}}),
+                          ("an unsigned token (alg: none)", {"jwt_args": {"alg": "none"}}),
+                          ("a token meant for another app", {"claims": {"aud": "other.apps.googleusercontent.com"}}),
+                          ("a token from another issuer", {"claims": {"iss": "https://evil.example"}}),
+                          ("an expired token", {"claims": {"exp": int(time.time()) - 600}}),
+                          ("a token from another sign-in (nonce)", {"claims": {"nonce": "n" * 32}}),
+                          ("a token whose email Google has not verified", {"claims": {"email_verified": False}})]:
+            tk, err, *_ = round_trip(**kw)
+            check(f"refuses {label}", err and not tk, (tk, err))
+
+        _, _, _, params2, code2, cookie2 = round_trip()
+        s, back2, _ = call("GET", f"/auth/google/callback?code={code2}&state={params2.get('state')}", headers=cookie2)
+        frag = {k: v[0] for k, v in qs_parse(url_parse(back2.get("location", "")).fragment).items()}
+        check("a sign-in code used a second time is refused", "google-error" in frag and "google" not in frag, frag)
+    finally:
+        stop(proc)
+        google.shutdown()
+    text = open(log_path, encoding="utf-8", errors="replace").read()
+    check("Google's codes and the tickets stay out of the server log",
+          code not in text and code2 not in text and ticket[:40] not in text and "/auth/google/callback?(hidden)" in text)
+    check("this server never printed a Python traceback either", "Traceback" not in text,
+          next((ln for ln in text.splitlines() if "Error" in ln), ""))
+
+
 SECTIONS = [wifi_attacker, malicious_website, account_theft, nosy_member, denial_of_service, password_guessing, behind_proxy,
-            signup_details]
+            signup_details, google_signin]
 
 
 if __name__ == "__main__":

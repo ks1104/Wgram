@@ -22,6 +22,7 @@ Standard library only (SQLite for storage, OpenSSL's command-line tool to make a
 """
 
 import argparse
+import base64
 import hashlib
 import hmac
 import ipaddress
@@ -37,11 +38,14 @@ import ssl
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.request
 from collections import deque
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from math import gcd
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(ROOT, "static")
@@ -71,6 +75,7 @@ LIMITS = {
     "login-ip": (20, 15 * 60),
     "login-user": (10, 15 * 60),
     "register-ip": (20, 60 * 60),
+    "google-ip": (30, 60 * 60),
     "send-user": (120, 60),
     "upload-user": (30, 60),
 }
@@ -291,6 +296,159 @@ def load_contact_key(db_path):
     raise RuntimeError(f"could not create {path}")
 
 
+# ---------------------------------------------------------------------- Sign in with Google
+# Used to confirm the Gmail address at sign-up. The browser goes to Google's own page and comes back:
+# no Google script ever runs in Wgram's pages, which hold the private keys. The server trades the one-time
+# code for Google's ID token and checks its RS256 signature itself, with the same modular exponentiation
+# as the project's RSA. Signing in to Wgram afterwards still takes the password: it unlocks the keys.
+
+GOOGLE_AUTH_URL = os.environ.get("WGRAM_GOOGLE_AUTH_URL", "https://accounts.google.com/o/oauth2/v2/auth")
+GOOGLE_TOKEN_URL = os.environ.get("WGRAM_GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token")
+GOOGLE_JWKS_URL = os.environ.get("WGRAM_GOOGLE_JWKS_URL", "https://www.googleapis.com/oauth2/v3/certs")
+# (Those three overrides exist only so the test suite can stand in for Google.)
+GOOGLE_ISSUERS = {"https://accounts.google.com", "accounts.google.com"}
+OAUTH_COOKIE = "wg_oauth"
+OAUTH_SECONDS = 600     # to finish signing in at Google
+TICKET_SECONDS = 1800   # to finish the sign-up form after that
+SHA256_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
+
+
+def b64url(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def unb64url(text):
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def rs256_verify(signed, signature, n, e):
+    """RSASSA-PKCS1-v1_5 with SHA-256: s^e mod n must be exactly 00 01 FF..FF 00 DigestInfo SHA-256(signed).
+    The whole expected block is rebuilt and compared, rather than parsed, which is the safe way."""
+    k = (n.bit_length() + 7) // 8
+    if k < 256 or len(signature) != k:  # Google's keys are 2048-bit; refuse anything weaker
+        return False
+    s = int.from_bytes(signature, "big")
+    if s >= n:
+        return False
+    t = SHA256_DIGEST_INFO + hashlib.sha256(signed).digest()
+    expected = b"\x00\x01" + b"\xff" * (k - len(t) - 3) + b"\x00" + t
+    return hmac.compare_digest(pow(s, e, n).to_bytes(k, "big"), expected)
+
+
+class GoogleError(Exception):
+    """A Google sign-in that must be refused. The message is shown to the person signing up."""
+
+
+class GoogleSignIn:
+    def __init__(self, client_id, client_secret, key):
+        self.client_id, self.client_secret, self.key = client_id, client_secret, key
+        self.jwks, self.jwks_time, self.lock = {}, 0.0, threading.Lock()
+
+    def seal(self, purpose, obj):
+        """A value the browser carries but cannot change or forge: JSON plus an HMAC over it."""
+        body = b64url(json.dumps(obj, separators=(",", ":")).encode())
+        return body + "." + b64url(hmac.new(self.key, f"{purpose}.{body}".encode(), hashlib.sha256).digest())
+
+    def unseal(self, purpose, blob):
+        try:
+            body, mac = str(blob).split(".")
+            good = b64url(hmac.new(self.key, f"{purpose}.{body}".encode(), hashlib.sha256).digest())
+            obj = json.loads(unb64url(body)) if hmac.compare_digest(mac, good) else None
+        except (ValueError, TypeError):
+            return None
+        return obj if isinstance(obj, dict) and isinstance(obj.get("exp"), (int, float)) and obj["exp"] > time.time() else None
+
+    def start(self, redirect_uri):
+        """Google's sign-in address, and the cookie that ties the answer to this browser (state, nonce,
+        PKCE verifier). Sealed, so the server keeps nothing between the two steps."""
+        state, nonce, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(24), secrets.token_urlsafe(48)
+        url = GOOGLE_AUTH_URL + "?" + urlencode({
+            "client_id": self.client_id, "redirect_uri": redirect_uri, "response_type": "code",
+            "scope": "openid email", "state": state, "nonce": nonce, "prompt": "select_account",
+            "code_challenge": b64url(hashlib.sha256(verifier.encode()).digest()), "code_challenge_method": "S256"})
+        cookie = self.seal("oauth", {"state": state, "nonce": nonce, "verifier": verifier, "redirect_uri": redirect_uri,
+                                     "exp": time.time() + OAUTH_SECONDS})
+        return url, cookie
+
+    def finish(self, query, cookie):
+        """Google's answer at the callback. Returns the verified, normalised email address."""
+        flow = self.unseal("oauth", cookie)
+        if not flow or not hmac.compare_digest(str(query.get("state", "")), str(flow.get("state"))):
+            raise GoogleError("that Google sign-in was not started in this browser, or took too long; try again")
+        if query.get("error"):
+            raise GoogleError("Google sign-in was cancelled" if query["error"] == "access_denied" else "Google refused the sign-in")
+        if not query.get("code"):
+            raise GoogleError("Google sent no sign-in code; try again")
+        reply = self._fetch(GOOGLE_TOKEN_URL, {
+            "code": query["code"], "client_id": self.client_id, "client_secret": self.client_secret,
+            "redirect_uri": flow["redirect_uri"], "grant_type": "authorization_code", "code_verifier": flow["verifier"]})
+        claims = self.verify_id_token(reply.get("id_token"), flow["nonce"])
+        try:
+            return normalize_email(claims["email"])
+        except ApiError as e:
+            raise GoogleError(e.message)
+
+    def verify_id_token(self, token, nonce):
+        try:
+            head_b, body_b, sig_b = str(token).split(".")
+            head, claims, sig = json.loads(unb64url(head_b)), json.loads(unb64url(body_b)), unb64url(sig_b)
+        except (ValueError, TypeError):
+            raise GoogleError("Google's answer could not be read")
+        if not isinstance(head, dict) or not isinstance(claims, dict) or head.get("alg") != "RS256":
+            raise GoogleError("Google's answer was not signed the expected way")
+        key = self._key(head.get("kid"))
+        if not key or not rs256_verify(f"{head_b}.{body_b}".encode(), sig, *key):
+            raise GoogleError("Google's signature on the answer did not check out")
+        t = time.time()
+        if claims.get("iss") not in GOOGLE_ISSUERS or claims.get("aud") != self.client_id:
+            raise GoogleError("that answer from Google was meant for another app")
+        if not isinstance(claims.get("exp"), (int, float)) or claims["exp"] < t - 60 or claims.get("iat", 0) > t + 300:
+            raise GoogleError("Google's answer has expired; try again")
+        if not hmac.compare_digest(str(claims.get("nonce", "")), nonce):
+            raise GoogleError("that answer belongs to another sign-in; try again")
+        if claims.get("email_verified") not in (True, "true") or not isinstance(claims.get("email"), str) or not claims.get("sub"):
+            raise GoogleError("Google has not verified that account's email address")
+        return claims
+
+    def _key(self, kid):
+        """Google's current public keys, cached for an hour; fetched again for a key we have not seen
+        (Google rotates them), but at most once a minute."""
+        with self.lock:
+            age = time.time() - self.jwks_time
+            if (kid not in self.jwks and age > 60) or age > 3600:
+                try:
+                    self.jwks = {k["kid"]: (int.from_bytes(unb64url(k["n"]), "big"), int.from_bytes(unb64url(k["e"]), "big"))
+                                 for k in self._fetch(GOOGLE_JWKS_URL).get("keys", []) if k.get("kty") == "RSA" and k.get("kid")}
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    raise GoogleError("Google's public keys could not be read; try again")
+                self.jwks_time = time.time()
+            return self.jwks.get(kid)
+
+    def _fetch(self, url, form=None):
+        req = urllib.request.Request(url, data=urlencode(form).encode() if form is not None else None,
+                                     headers={"Accept": "application/json", "User-Agent": "Wgram"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                reply = json.loads(r.read(1_000_000))
+        except urllib.error.HTTPError:
+            raise GoogleError("Google did not accept the sign-in code; try again")  # e.g. a code used twice
+        except (OSError, ValueError):
+            raise GoogleError("could not reach Google; try again in a moment")
+        if not isinstance(reply, dict):
+            raise GoogleError("Google's answer could not be read")
+        return reply
+
+    def ticket(self, email):
+        """Proof for /api/register that Google confirmed this address. Carried in the page's URL fragment."""
+        return self.seal("ticket", {"email": email, "exp": time.time() + TICKET_SECONDS})
+
+    def read_ticket(self, blob):
+        t = self.unseal("ticket", blob)
+        if not t or not isinstance(t.get("email"), str):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "your Google check has expired; verify your Gmail again")
+        return t["email"]
+
+
 class Hub:
     """All server state. SQLite holds what must survive a restart; queues fan events out to streams."""
 
@@ -299,6 +457,7 @@ class Hub:
         self.eve_enabled = eve_enabled
         self.eve_remote = eve_remote
         self.limiter = RateLimiter()
+        self.google = None  # a GoogleSignIn when GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
         self.db = sqlite3.connect(db_path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
@@ -500,13 +659,23 @@ class Hub:
             raise ApiError(HTTPStatus.BAD_REQUEST, f"you must be {MIN_AGE} or older to sign up")
         email = req_str(body, "email", 254, required=False) or None
         phone = req_str(body, "phone", 32, required=False) or None
-        if not email and not phone:
+        ticket = body.get("google_ticket")
+        if self.google:  # then the Gmail address must be one Google confirmed; a typed one is not enough
+            if not ticket:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "verify your Gmail with Google first")
+            email = self.google.read_ticket(ticket)
+        elif ticket:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Sign in with Google is not set up on this server")
+        elif not email and not phone:
             raise ApiError(HTTPStatus.BAD_REQUEST, "give an email address or a phone number")
-        email = normalize_email(email) if email else None
+        else:
+            email = normalize_email(email) if email else None
         phone = normalize_phone(phone) if phone else None
         email_index = self.contact_index("email", email)
         phone_index = self.contact_index("phone", phone)
         hint = {k: v for k, v in (("email", email and mask_email(email)), ("phone", phone and mask_phone(phone))) if v}
+        if self.google:
+            hint["google"] = True
         salt = req_hex(body, "salt", 32)
         iterations = req_int(body, "iterations")
         if not 10_000 <= iterations <= 5_000_000:
@@ -1028,6 +1197,7 @@ class Handler(BaseHTTPRequestHandler):
     ca_cert = None  # path of the local certificate authority, offered at /ca.crt when serving HTTPS
     allowed_hosts = set()  # host names, besides IP addresses and localhost, this server answers to
     proxy_hops = 0  # --trust-proxy: how many proxies in front of us append to X-Forwarded-For
+    public_url = None  # --public-url or Render's address, for the Google redirect
     server_version = "EEMessenger"  # no version numbers for attackers to match against
     sys_version = ""
     body_read = False
@@ -1102,6 +1272,8 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         if any(s in getattr(self, "path", "") for s in ("/api/stream", "/api/eve/stream", "/api/typing", "/api/receipts")):
             return
+        # Google's one-time code and state arrive in the callback's query: keep them out of the log.
+        args = tuple(re.sub(r"(/auth/google/callback)\?\S*", r"\1?(hidden)", a) if isinstance(a, str) else a for a in args)
         super().log_message(fmt, *args)
 
     # ------------------------------------------------------------------ responses
@@ -1161,6 +1333,55 @@ class Handler(BaseHTTPRequestHandler):
             extra["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
         self._headers(HTTPStatus.OK, MIME.get(ext, "application/octet-stream"), len(data), extra)
         self.wfile.write(data)
+
+    def _redirect(self, location, cookie=None):
+        self.send_response(HTTPStatus.FOUND)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+
+    # ------------------------------------------------------------------ Sign in with Google
+
+    def _public_origin(self):
+        if self.public_url:
+            return self.public_url
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip() if self.proxy_hops else ""
+        https = isinstance(self.connection, ssl.SSLSocket) or proto == "https"
+        return f"{'https' if https else 'http'}://{self.headers.get('Host')}"  # Host was checked by _check_host
+
+    def _oauth_cookie(self, value, max_age):
+        secure = "; Secure" if self._public_origin().startswith("https://") else ""
+        return f"{OAUTH_COOKIE}={value}; Max-Age={max_age}; Path=/auth/google; HttpOnly; SameSite=Lax{secure}"
+
+    def _google(self):
+        if not self.hub.google:
+            raise ApiError(HTTPStatus.NOT_FOUND, "Sign in with Google is not set up on this server")
+        return self.hub.google
+
+    def _google_start(self):
+        google = self._google()
+        self.hub.limiter.check("google-ip", self._ip(), hit=True)
+        url, cookie = google.start(self._public_origin() + "/auth/google/callback")
+        self._redirect(url, self._oauth_cookie(cookie, OAUTH_SECONDS))
+
+    def _google_callback(self, qs):
+        google = self._google()
+        jar = SimpleCookie()
+        try:
+            jar.load(self.headers.get("Cookie") or "")
+        except CookieError:
+            pass
+        cookie = jar[OAUTH_COOKIE].value if OAUTH_COOKIE in jar else ""
+        try:
+            email = google.finish({k: v[0] for k, v in qs.items()}, cookie)
+            target = "/#" + urlencode({"google": google.ticket(email)})
+        except GoogleError as e:
+            target = "/#" + urlencode({"google-error": str(e)})
+        self._redirect(target, self._oauth_cookie("", 0))
 
     def _fail(self, e):
         self.close_connection = True
@@ -1266,7 +1487,11 @@ class Handler(BaseHTTPRequestHandler):
                     "Content-Disposition": 'attachment; filename="encrypting-equations-ca.crt"', "Cache-Control": "no-cache"})
                 return self.wfile.write(data)
             if p == "/api/health":
-                return self._json(HTTPStatus.OK, {"ok": True, "eve": self._eve_allowed()})
+                return self._json(HTTPStatus.OK, {"ok": True, "eve": self._eve_allowed(), "google": bool(hub.google)})
+            if p == "/auth/google/start":
+                return self._google_start()
+            if p == "/auth/google/callback":
+                return self._google_callback(qs)
             if p == "/api/me":
                 user = self._user()
                 with hub.lock:
@@ -1573,6 +1798,8 @@ def main():
     ap.add_argument("--trust-proxy", type=int, nargs="?", const=1, default=0, metavar="HOPS",
                     help="running behind HOPS reverse proxies (default 1; Render needs 3): take the client's "
                          "address from X-Forwarded-For. Never use this when clients connect directly")
+    ap.add_argument("--public-url", metavar="URL",
+                    help="this server's public address, for the Sign in with Google redirect (default: Render's)")
     ap.add_argument("--request-timeout", type=float, default=REQUEST_TIMEOUT, help=argparse.SUPPRESS)
     ap.add_argument("--https", action="store_true",
                     help="serve over HTTPS with a certificate made for this machine (needs the openssl command)")
@@ -1590,6 +1817,12 @@ def main():
     if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):  # set by Render: the service's public onrender.com name
         Handler.allowed_hosts.add(os.environ["RENDER_EXTERNAL_HOSTNAME"].lower())
     Handler.proxy_hops = args.trust_proxy
+    Handler.public_url = (args.public_url or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/") or None
+    google_id = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+    google_secret = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()  # from the environment only: not on the command line
+    if google_id and google_secret:
+        Handler.hub.google = GoogleSignIn(google_id, google_secret,
+                                          hmac.new(Handler.hub.secret, b"google-signin", hashlib.sha256).digest())
     everywhere = args.host in ("0.0.0.0", "")
     lan = lan_address() if everywhere else None
     shown = "127.0.0.1" if everywhere else args.host
@@ -1623,6 +1856,11 @@ def main():
     if Handler.ca_cert:
         print(f"Certificate authority:           {scheme}://{lan or shown}:{args.port}/ca.crt "
               "(install it on a device to remove the browser warning)")
+    if Handler.hub.google:
+        origin = Handler.public_url or f"{scheme}://localhost:{args.port}"
+        print(f"Sign in with Google:             on; the redirect URI to register is {origin}/auth/google/callback")
+    elif google_id or google_secret:
+        print("Sign in with Google:             off; set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET")
     print(f"Data:                            {os.path.abspath(args.db)}")
     try:
         httpd.serve_forever()

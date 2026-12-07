@@ -18,6 +18,8 @@ anywhere else.
   - Sign up with your full name, age, a Gmail address or contact number (at least one), a username
     and a password, then log in from any browser. One Gmail address or number gives one account:
     `j.doe+x@gmail.com` counts as `jdoe@gmail.com`, and `098765 43210` as `+91 98765 43210`.
+  - With [Sign in with Google](#sign-in-with-google) set up, the Gmail address is confirmed with
+    Google instead of typed, so nobody can sign up with someone else's address.
   - Direct chats and groups of up to 64 people, with admins.
   - Photos and documents up to 10 MB each, sent from the attach menu, by drag and drop, or by
     pasting.
@@ -73,6 +75,7 @@ Options:
 | `--eve-remote` | Let other devices open `/eve` too (by default only the server's machine can) |
 | `--allow-host NAME` | Accept another host name, such as `mypc.lan`. IP addresses, `localhost` and this computer's name always work; other names are refused to stop DNS rebinding |
 | `--trust-proxy [HOPS]` | Running behind HOPS reverse proxies (default 1; Render needs 3): take each visitor's address from `X-Forwarded-For`. Never use it when clients connect directly |
+| `--public-url URL` | The address visitors use, such as `https://chat.example.org`, for the Google redirect. On Render it is read from `RENDER_EXTERNAL_URL` |
 
 ### On your Wi-Fi, over HTTPS
 
@@ -135,6 +138,32 @@ certificate setup. Render passes the port and public name to the server, which r
 address is the third `X-Forwarded-For` entry from the right) and `--eve-remote` (`/eve` is public, as
 a demo). Free services sleep after 15 idle minutes; the next visit takes about a minute, and accounts
 and messages are wiped. See [SECURITY.md](SECURITY.md#7-on-a-public-host-behind-a-proxy-render).
+
+### Sign in with Google
+
+Off by default. When it is on, sign-up asks the person to confirm their Gmail address with Google
+(the contact number becomes optional), and a typed address is refused. Logging in still uses the
+username and password, because the password is what unlocks the private keys in the browser.
+
+1. In the [Google Cloud console](https://console.cloud.google.com), create a project.
+2. Under **APIs & Services** → **OAuth consent screen**, choose *External*, name the app (for
+   example Wgram) and add the scopes `openid` and `email`. Publish the app, or only the test users
+   you list can sign in.
+3. Under **Credentials** → **Create credentials** → **OAuth client ID**, choose *Web application*
+   and add the redirect URI the server prints at startup:
+   - on Render: `https://<service-name>.onrender.com/auth/google/callback`
+   - on your own machine: `http://localhost:8000/auth/google/callback` (Google accepts plain
+     `http://` only for `localhost`)
+4. Give the server the client ID and secret as environment variables, never on the command line:
+   - on Render: **Environment** → add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then save
+     (the service restarts);
+   - locally, in PowerShell: `$env:GOOGLE_CLIENT_ID="…"; $env:GOOGLE_CLIENT_SECRET="…"; python server.py`,
+     then open `http://localhost:8000`, not `127.0.0.1`: Google sends people back only to the
+     exact address you registered.
+
+The startup log says "Sign in with Google: on" and `/api/health` reports `"google": true`. Behind a
+proxy other than Render, pass `--public-url` so the redirect URI matches. See
+[SECURITY.md](SECURITY.md#9-sign-in-with-google) for what the server checks.
 
 Requirements: Python 3.9 or newer. Node 18 or newer, only for the tests.
 
@@ -321,10 +350,11 @@ node tests/crypto.test.mjs
 python tests/security_test.py
 ```
 
-The second command attacks a throw-away copy of the server, as an outsider would: 112 checks for
+The second command attacks a throw-away copy of the server, as an outsider would: 133 checks for
 eavesdropping, man-in-the-middle, malicious websites, password guessing, nosy users, denial of
-service, the hosted (Render) setup and duplicate accounts. [SECURITY.md](SECURITY.md) has the threat model, what each check means, and how to test with
-Wireshark, nmap or OWASP ZAP.
+service, the hosted (Render) setup, duplicate accounts and Sign in with Google (against a local
+stand-in for Google, so no Google account is needed). [SECURITY.md](SECURITY.md) has the threat
+model, what each check means, and how to test with Wireshark, nmap or OWASP ZAP.
 
 49 tests cover the crypto modules, the message protocol and the attacks. Where possible they check
 against independent references:

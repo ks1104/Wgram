@@ -7,6 +7,11 @@
 #
 # This is a public demo, so /eve is open to visitors (--eve-remote): it shows what the server sees.
 # Free services sleep after 15 idle minutes and lose their database when they do.
+#
+# Sign in with Google (optional) turns on when GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set.
+# Add them in the dashboard (the service's Environment page), never in this file: the secret must
+# stay out of the repository. The redirect URI to register with Google is
+# https://<service-name>.onrender.com/auth/google/callback (the server prints it at startup).
 services:
   - type: web
     name: encrypting-equations-messenger

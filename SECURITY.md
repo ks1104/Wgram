@@ -22,7 +22,7 @@ would, and prints one line per attack:
   ok    cannot read a private chat's messages
   ok    cannot download a private chat's photo
   ...
-112 attacks and checks, 112 blocked or passed, 0 failed
+133 attacks and checks, 133 blocked or passed, 0 failed
 ```
 
 It needs the `openssl` command, like `--https` does, and takes about a minute. It exits with 1 if any
@@ -35,8 +35,8 @@ The suite tells the two versions apart:
 
 - The version from before the review fails **18 checks**. Its denial-of-service section also stops
   partway: a deeply nested JSON body drops the connection.
-- The current version passes all **112**, including nine checks added later for the hosted (Render)
-  setup and twenty for the details asked at sign-up.
+- The current version passes all **133**. Later additions: nine checks for the hosted (Render) setup,
+  twenty for the details asked at sign-up, and 21 for Sign in with Google.
 
 What the suite cannot do from one computer:
 
@@ -184,15 +184,42 @@ as little as it can:
 
 What this does not do:
 
-- **The address or number is not verified.** Anyone can type an address that is not theirs, and someone
-  set on a second account can use a second address. That would take a code sent by email or SMS, or
-  Sign in with Google.
+- **Without Sign in with Google, the address or number is not verified.** Anyone can type an address
+  that is not theirs. With it (section 9) the Gmail address is verified, but someone set on a second
+  account can still use a second Google account. Phone numbers are never verified: that would take a
+  code sent by SMS.
 - **Sign-up reveals whether an address or number is taken.** That is what refusing a duplicate means.
   The per-address sign-up limit (20 an hour) slows down anyone checking a list.
 - **Phone numbers are guessable if the key leaks too.** Indian mobile numbers are only ten digits, so
   with both the database and `contact.key` an attacker could try them all. Keep the key apart from
   backups of the database. If the key is lost, the stored hashes no longer match, and old addresses
   could sign up again.
+
+### 9. Sign in with Google
+
+When `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set, sign-up proves the Gmail address with
+Google (the OAuth 2.0 authorization-code flow with PKCE, and OpenID Connect) instead of taking it as
+typed. Setup is in the [README](README.md#sign-in-with-google).
+
+| Concern | What the server does | Tested |
+|---|---|---|
+| Google's script would run in the pages that hold the private keys | None does. The browser leaves for Google's own page and comes back to `/auth/google/callback`. The Content-Security-Policy is unchanged | by design |
+| Someone signs up with an address they don't own | The address comes only from an ID token signed by Google, with `email_verified` true. A typed address is refused while Google is on | yes |
+| A forged or altered ID token | The server checks the RS256 signature itself against Google's published keys, rebuilding the whole PKCS #1 v1.5 block rather than parsing it, and refuses keys under 2048 bits. A bad signature, an unknown key id or `alg: none` is refused | yes |
+| A real token meant for another app, or a stale one | `iss` must be Google, `aud` this server's client ID, and `exp` in the future | yes |
+| A sign-in started by an attacker and finished in the victim's browser (login CSRF), or a replayed answer | `state`, `nonce` and the PKCE verifier are random per attempt and kept in a sealed (HMAC-signed), HttpOnly, `SameSite=Lax` cookie that expires in 10 minutes and is scoped to `/auth/google`. An answer whose state does not match is refused before Google is contacted. The token's `nonce` must match too | yes |
+| A stolen authorization code | Useless without the PKCE verifier and the client secret. Google accepts each code once | yes |
+| Codes or tickets in logs | The callback's query string is not logged. The client secret is read only from the environment, so it never appears in the process list | yes |
+| Forging the proof handed to the sign-up form | The callback passes a ticket in the URL fragment (never sent to servers, removed from the address bar at once). It is sealed with a key derived from the server's secret and expires after 30 minutes. A forged or altered ticket is refused | yes |
+| One Gmail address, two accounts | The verified address goes through the same normalising and unique index as in section 8, so `J.Doe@gmail.com` and `jdoe@googlemail.com` are one account | yes |
+
+Logging in still takes the username and password, not Google. The password derives the key that
+unlocks the private keys stored on the server. If Google could log someone in, the server (or anyone
+with that Google account) would hold everything needed to read their messages.
+
+The suite stands in for Google with a local server that signs tokens with its own 2048-bit RSA key,
+so the checks need no network and no Google account. What that does not cover is Google's real
+consent screen and its rules for redirect URIs; try one real sign-up after setting it up.
 
 ## What the review found and fixed
 

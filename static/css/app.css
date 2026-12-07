@@ -239,6 +239,12 @@ button.link:hover { text-decoration: underline; }
 .auth-form .btn.primary { padding: 11px 16px; font-size: 15px; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .field-row.name-age { grid-template-columns: minmax(0, 1fr) 88px; }
+.gmail-slot { min-width: 0; }
+.gmail-slot .field { grid-template-columns: minmax(0, 1fr); }
+.google-btn { min-height: 42px; }
+.google-ok { display: flex; align-items: center; gap: 8px; min-height: 42px; }
+.google-ok svg { color: var(--accent); flex: none; }
+.google-email { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field-row + .field-hint { margin-top: -8px; }
 .field .bad, .field-hint.bad { color: var(--danger); }
 .field-hint { font-size: 12.5px; }

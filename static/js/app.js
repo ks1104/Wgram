@@ -41,6 +41,23 @@ hooks.applyTheme = applyTheme;
 
 // ================================================================ sign in / create account
 
+// Sign in with Google confirms the Gmail address at sign-up. The trip to Google leaves the page, so the
+// form is kept in sessionStorage (never the passwords) and Google's confirmation comes back as a ticket
+// in the URL fragment, which the server checks when the account is created.
+const GOOGLE_TICKET = 'wg-google-ticket';
+const GOOGLE_ERROR = 'wg-google-error';
+const SIGNUP_DRAFT = 'wg-signup-draft';
+
+function googleEmail() {
+  const t = sessionStorage.getItem(GOOGLE_TICKET);
+  try {
+    const body = JSON.parse(atob(t.split('.')[0].replace(/-/g, '+').replace(/_/g, '/')));
+    if (body.exp * 1000 > Date.now() + 30_000) return body.email;
+  } catch { /* no ticket, or not readable */ }
+  sessionStorage.removeItem(GOOGLE_TICKET);
+  return null;
+}
+
 function showAuth(mode = 'login', notice = sessionStorage.getItem('ee-notice') || '') {
   sessionStorage.removeItem('ee-notice');
   $('boot').hidden = true;
@@ -123,11 +140,30 @@ function showAuth(mode = 'login', notice = sessionStorage.getItem('ee-notice') |
     const remember = el('input', { type: 'checkbox' });
     const submit = el('button', { type: 'submit', class: 'btn primary full' }, 'Create account');
     const steps = el('ol', { class: 'keygen' });
+    const TYPED_HINT = 'Give at least one, so the same person cannot open a second account. No one else sees them, and the server keeps only a scrambled (keyed-hash) copy. Numbers without a country code are taken as Indian (+91).';
+    const GOOGLE_HINT = 'Google confirms your Gmail, so one Google account gives one Wgram account. Wgram gets only the address, and keeps only a scrambled (keyed-hash) copy. The contact number is optional; without a country code it is taken as Indian (+91).';
+    const gmailSlot = el('div', { class: 'gmail-slot' }, field('Gmail', email));
+    const contactHint = el('small', { class: 'field-hint muted' }, TYPED_HINT);
+    let googleOn = false;
+    const goGoogle = () => {
+      sessionStorage.setItem(SIGNUP_DRAFT, JSON.stringify({ display: display.value, age: age.value, phone: phone.value,
+        username: username.value, profile: profile.value, remember: remember.checked }));
+      location.assign('/auth/google/start');
+    };
+    const useGoogle = () => {
+      googleOn = true;
+      const confirmed = googleEmail();
+      clear(gmailSlot).append(el('div', { class: 'field' }, el('span', {}, 'Gmail'), confirmed
+        ? el('div', { class: 'google-ok' }, icon('check', { size: 18 }), el('span', { class: 'google-email', title: confirmed }, confirmed),
+          el('button', { type: 'button', class: 'btn small', on: { click: goGoogle } }, 'Change'))
+        : el('button', { type: 'button', class: 'btn full google-btn', on: { click: goGoogle } }, 'Verify with Google')));
+      contactHint.textContent = GOOGLE_HINT;
+    };
     form = el('form', { class: 'auth-form', novalidate: true },
       el('div', { class: 'field-row name-age' }, field('Full name', display), field('Age', age)),
       el('small', { class: 'field-hint muted' }, 'Your name is shown to people you chat with. Your age is seen only by you.'),
-      el('div', { class: 'field-row' }, field('Gmail', email), field('Contact number', phone)),
-      el('small', { class: 'field-hint muted' }, 'Give at least one, so the same person cannot open a second account. No one else sees them, and the server keeps only a scrambled (keyed-hash) copy. Numbers without a country code are taken as Indian (+91).'),
+      el('div', { class: 'field-row' }, gmailSlot, field('Contact number', phone)),
+      contactHint,
       field('Username', username, userHint),
       el('div', { class: 'field-row' }, field('Password', password), field('Confirm password', confirm)),
       el('small', { class: 'field-hint muted' }, 'At least 8 characters. Your password never leaves this browser.'),
@@ -142,8 +178,9 @@ function showAuth(mode = 'login', notice = sessionStorage.getItem('ee-notice') |
       if (!display.value.trim()) { display.focus(); return setStatus('Enter your full name', 'error'); }
       if (!age.value || !Number.isInteger(years) || years < 1 || years > 120) { age.focus(); return setStatus('Enter your age in years', 'error'); }
       if (years < 13) { age.focus(); return setStatus('You must be 13 or older to sign up', 'error'); }
-      if (!mail && !tel) { email.focus(); return setStatus('Give a Gmail address or a contact number', 'error'); }
-      if (mail && !/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(mail)) { email.focus(); return setStatus('Enter a valid email address, like name@gmail.com', 'error'); }
+      if (googleOn && !googleEmail()) { useGoogle(); return setStatus('Verify your Gmail with Google first', 'error'); }
+      if (!googleOn && !mail && !tel) { email.focus(); return setStatus('Give a Gmail address or a contact number', 'error'); }
+      if (!googleOn && mail && !/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(mail)) { email.focus(); return setStatus('Enter a valid email address, like name@gmail.com', 'error'); }
       if (tel && (/[^\d+\s().-]/.test(tel) || tel.replace(/\D/g, '').length < 8)) { phone.focus(); return setStatus('Enter a valid phone number, like +91 98765 43210', 'error'); }
       if (!checkUsername() || !USERNAME_RE.test(name)) { username.focus(); return setStatus('Username must be 3–20 characters: a–z, 0–9 or _', 'error'); }
       if (password.value.length < 8) return setStatus('Use at least 8 characters for the password', 'error');
@@ -165,10 +202,12 @@ function showAuth(mode = 'login', notice = sessionStorage.getItem('ee-notice') |
         const keys = P.accountKeys(password.value, salt, P.KDF_ITERATIONS);
         const bundle = Suite.publicBundle(identity);
         const r = await Net.post('/api/register', {
-          username: name, display_name: display.value.trim(), age: years, email: mail, phone: tel,
+          username: name, display_name: display.value.trim(), age: years, phone: tel,
+          ...(googleOn ? { google_ticket: sessionStorage.getItem(GOOGLE_TICKET) } : { email: mail }),
           salt: bytesToHex(salt), iterations: P.KDF_ITERATIONS,
           auth_key: keys.authKey, bundle, fingerprint: Suite.fingerprint(bundle), vault: P.sealVault(identity, keys),
         });
+        sessionStorage.removeItem(GOOGLE_TICKET);
         saveSession({ token: r.token, username: name, identity, remember: remember.checked });
         start(loadSession());
       } catch (err) {
@@ -176,6 +215,20 @@ function showAuth(mode = 'login', notice = sessionStorage.getItem('ee-notice') |
         submit.disabled = false;
       }
     });
+
+    // Back from Google: put the form back as it was, and say how it went.
+    const draft = JSON.parse(sessionStorage.getItem(SIGNUP_DRAFT) || 'null');
+    sessionStorage.removeItem(SIGNUP_DRAFT);
+    if (draft) {
+      display.value = draft.display || ''; age.value = draft.age || ''; phone.value = draft.phone || '';
+      username.value = draft.username || ''; remember.checked = !!draft.remember;
+      if (draft.profile) profile.value = draft.profile;
+    }
+    const googleError = sessionStorage.getItem(GOOGLE_ERROR);
+    sessionStorage.removeItem(GOOGLE_ERROR);
+    if (googleError) setStatus(googleError, 'error');
+    else if (draft && googleEmail()) setStatus(`Google confirmed ${googleEmail()}. Choose a password to finish.`);
+    Net.get('/api/health').then((h) => { if (h.google) useGoogle(); }).catch(() => {});
   }
 
   root.append(el('div', { class: 'auth-card' },
@@ -1203,6 +1256,13 @@ document.addEventListener('keydown', (e) => {
 
 applyTheme();
 wireDrop($('main'));
+// Coming back from Google: keep its answer for the sign-up form, and take it out of the address bar.
+const fromGoogle = new URLSearchParams(location.hash.slice(1));
+if (fromGoogle.has('google') || fromGoogle.has('google-error')) {
+  if (fromGoogle.get('google')) sessionStorage.setItem(GOOGLE_TICKET, fromGoogle.get('google'));
+  if (fromGoogle.get('google-error')) sessionStorage.setItem(GOOGLE_ERROR, fromGoogle.get('google-error'));
+  history.replaceState(null, '', location.pathname + location.search);
+}
 const saved = loadSession();
 if (saved) start(saved);
-else showAuth();
+else showAuth(sessionStorage.getItem(SIGNUP_DRAFT) || sessionStorage.getItem(GOOGLE_ERROR) ? 'register' : 'login');

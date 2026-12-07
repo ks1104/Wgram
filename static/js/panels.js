@@ -503,7 +503,8 @@ function newGroup(side) {
 // keyed hash, so all it can show here is a masked hint.
 function privateDetails(p) {
   if (!p || (p.age == null && !p.contact?.email && !p.contact?.phone)) return null;
-  const rows = [['Age', p.age], ['Gmail', p.contact?.email], ['Contact number', p.contact?.phone]].filter(([, v]) => v != null);
+  const gmail = p.contact?.email && (p.contact.google ? `${p.contact.email} (confirmed by Google)` : p.contact.email);
+  const rows = [['Age', p.age], ['Gmail', gmail], ['Contact number', p.contact?.phone]].filter(([, v]) => v != null);
   return section('Only you can see this', 'lock',
     el('dl', { class: 'key-list' }, rows.map(([label, v]) => [el('dt', {}, label), el('dd', {}, String(v))])),
     el('p', { class: 'muted small' }, 'Asked at sign-up so one person has one account. The server keeps only a keyed hash of your Gmail and number, never the address or number itself.'));
